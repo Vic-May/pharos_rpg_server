@@ -182,6 +182,10 @@ class Combatant(BaseModel):
 
     turnActions: TurnActions
     deathSaves: DeathSaves = DeathSaves()
+
+    # Livro de Regras: Exaustão (0 a 6) e categoria de carga, enviadas pela ficha.
+    exhaustionLevel: int = Field(default=0, ge=0, le=6)
+    encumbrance: Literal["light", "heavy", "overloaded"] = "light"
     legendaryActionsMax: int = Field(default=0, ge=0)
     legendaryActionsRemaining: int = Field(default=0, ge=0)
 

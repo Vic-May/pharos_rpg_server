@@ -251,6 +251,8 @@ class GameLogic:
                     await PlayerService.update_hp(state, payload)
                 case "CHANGE_STANCE":
                     await PlayerService.change_stance(state, payload)
+                case "UPDATE_BURDEN":
+                    await PlayerService.update_burden(state, payload)
                 case "END_TURN":
                     await PlayerService.next_turn(state)
                 case "RESOLVE_ACTION":
@@ -276,6 +278,8 @@ class GameLogic:
                     "GM_ADD_NPC",
                     "GM_REMOVE_COMBATANT",
                     "GM_ADVANCE_PHASE",
+                    # Muda máximos, deslocamento e ações: todos recebem o estado.
+                    "UPDATE_BURDEN",
                 ]
                 if event_type in structural_events or previous_combatants != set(
                     state.combatants

@@ -9,8 +9,11 @@ from app.models.events import (
     RequestSavingThrowPayload,
     ResolveActionPayload,
     SubmitSavingThrowPayload,
+    UpdateBurdenPayload,
 )
 from app.services.combat_utils import (
+    apply_burden_to_turn_actions,
+    burden_block,
     calculate_area_damage,
     get_target_save_modifier,
     resolve_saving_throw,
@@ -52,6 +55,9 @@ class PlayerService:
             "feats",
             "factionFeat",
             "specialFeat",
+            "speed",
+            "exhaustionLevel",
+            "encumbrance",
         ):
             setattr(existing, field, getattr(incoming, field))
         if not any(s.id == existing.activeStanceId for s in existing.stances):
@@ -62,6 +68,7 @@ class PlayerService:
         existing.hp.current = min(existing.hp.current, existing.hp.max)
         existing.focus.max = max(0, incoming.focus.max)
         existing.focus.current = min(existing.focus.current, existing.focus.max)
+        apply_burden_to_turn_actions(existing)
 
     @staticmethod
     @static_method_log
@@ -78,6 +85,7 @@ class PlayerService:
             PlayerService._sync_sheet(existing, new_combatant)
             state.logs.append(f"{new_combatant.name} reconectou.")
         else:
+            apply_burden_to_turn_actions(new_combatant)
             state.combatants[new_combatant.id] = new_combatant
             if new_combatant.id not in state.turn_order:
                 state.turn_order.append(new_combatant.id)
@@ -143,6 +151,38 @@ class PlayerService:
 
     @staticmethod
     @static_method_log
+    async def update_burden(state: CombatSession, payload: dict):
+        """Exaustão e carga da ficha mudaram: atualiza máximos, deslocamento e ações."""
+        data = UpdateBurdenPayload(**payload)
+        combatant = state.combatants.get(data.combatantId)
+        if not combatant or combatant.type != "player":
+            return
+
+        previous_level = combatant.exhaustionLevel
+        previous_load = combatant.encumbrance
+        combatant.exhaustionLevel = data.exhaustionLevel
+        combatant.encumbrance = data.encumbrance
+        if data.speed is not None:
+            combatant.speed = data.speed
+        # Os máximos chegam já reduzidos pela Exaustão; o atual só pode cair.
+        combatant.hp.max = max(1, data.hp.max)
+        combatant.hp.current = min(combatant.hp.current, combatant.hp.max)
+        combatant.focus.max = max(0, data.focus.max)
+        combatant.focus.current = min(combatant.focus.current, combatant.focus.max)
+        apply_burden_to_turn_actions(combatant)
+
+        if previous_level != data.exhaustionLevel:
+            if data.exhaustionLevel >= 6:
+                state.logs.append(f"😵 {combatant.name} desmaiou de Exaustão.")
+            else:
+                state.logs.append(
+                    f"{combatant.name}: Exaustão {previous_level} → {data.exhaustionLevel}."
+                )
+        if previous_load != data.encumbrance and data.encumbrance == "overloaded":
+            state.logs.append(f"{combatant.name} está em Sobrecarga.")
+
+    @staticmethod
+    @static_method_log
     async def change_stance(state: CombatSession, payload: dict):
         """Muda postura e dispara evento Delta."""
         c_id = payload["combatantId"]
@@ -162,6 +202,9 @@ class PlayerService:
                 c.name in {"Incapacitado", "Paralisado", "Atordoado"}
                 for c in combatant.conditions
             ):
+                return
+            # Mudar para uma postura usa Ação Bônus; desmaiado não muda nada.
+            if burden_block(combatant, "bonus" if s_id is not None else "free"):
                 return
             if s_id == combatant.activeStanceId:
                 return
@@ -281,6 +324,7 @@ class PlayerService:
             next_actor.turnActions.bonus = True
             next_actor.turnActions.reaction = True
             next_actor.legendaryActionsRemaining = max(0, next_actor.legendaryActionsMax)
+            apply_burden_to_turn_actions(next_actor)
 
             log_msg = f"⚔️ --- Turno de {next_actor.name} ---"
 
@@ -348,6 +392,8 @@ class PlayerService:
             c.name in {"Incapacitado", "Paralisado", "Atordoado"}
             for c in attacker.conditions
         ):
+            return
+        if burden_block(attacker, data.costType):
             return
 
         # Validação de Economia de Ações

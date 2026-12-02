@@ -1,6 +1,6 @@
 from typing import Any, List, Literal, Optional
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 ActionCostType = Literal["standard", "bonus", "reaction", "legendary", "free", "none"]
 
@@ -170,3 +170,19 @@ class SubmitSavingThrowPayload(BaseModel):
                 data["combatantName"] = name
                 data["targetName"] = name
         return data
+
+
+class StatsPairPayload(BaseModel):
+    current: int = Field(ge=0)
+    max: int = Field(ge=0)
+
+
+class UpdateBurdenPayload(BaseModel):
+    """Exaustão e carga da ficha mudaram durante o combate."""
+
+    combatantId: str
+    exhaustionLevel: int = Field(ge=0, le=6)
+    encumbrance: Literal["light", "heavy", "overloaded"]
+    hp: StatsPairPayload
+    focus: StatsPairPayload
+    speed: Optional[str] = None
