@@ -3,6 +3,7 @@ from collections import defaultdict
 
 from app.managers.connection import ConnectionManager
 from app.models.domain import CombatSession
+from app.models.events import UpdateBurdenPayload
 from app.services.gm_service import GMService
 from app.services.player_service import PlayerService
 
@@ -116,11 +117,15 @@ class GameLogic:
                 self._authorize_sheet(state, active_id, identity)
             return
 
-        actor_id = (
-            payload.get("attackerId")
-            or payload.get("combatantId")
-            or payload.get("targetId")
-        )
+        if event_type == "UPDATE_BURDEN":
+            # Autoriza exatamente o combatente que o serviço vai atualizar.
+            actor_id = payload.get("combatantId")
+        else:
+            actor_id = (
+                payload.get("attackerId")
+                or payload.get("combatantId")
+                or payload.get("targetId")
+            )
         if not actor_id or not self._owned_by_client(state, actor_id, client_id):
             raise AuthorizationError("Você só pode comandar seu personagem ou pet.")
         if identity.get("authenticated"):
@@ -231,6 +236,13 @@ class GameLogic:
 
             # 4. Processamento da Lógica
             previous_combatants = set(state.combatants)
+            if event_type == "UPDATE_BURDEN":
+                # Valida antes de autorizar e repassa só os campos do evento:
+                # um attackerId/targetId extra não pode desviar a autorização.
+                validated = UpdateBurdenPayload(**payload).model_dump()
+                if "clientId" in payload:
+                    validated["clientId"] = payload["clientId"]
+                payload = validated
             self._authorize(state, event_type, payload, identity)
             match event_type:
                 case "GM_CONNECT":
