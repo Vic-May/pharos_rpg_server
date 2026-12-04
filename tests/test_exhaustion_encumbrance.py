@@ -148,3 +148,62 @@ class BurdenInSession(unittest.IsolatedAsyncioTestCase):
             await PlayerService.join_session(state, {"combatant": incoming.model_dump()})
         self.assertEqual((old.exhaustionLevel, old.encumbrance, old.speed), (2, "overloaded", "0,75m"))
         self.assertFalse(old.turnActions.bonus)
+
+
+class BurdenAuthorization(unittest.IsolatedAsyncioTestCase):
+    """UPDATE_BURDEN autoriza e atualiza o mesmo combatente."""
+
+    async def joined(self):
+        from app.services.engine import GameLogic
+
+        hero = player("hero")
+        other = player("other")
+        state = session(hero, other)
+        manager = MemoryManager(state)
+        engine = GameLogic(manager)
+        identity = {"client_id": None, "role": None, "player_id": None}
+        await engine.handle_message("room", {"type": "JOIN_SESSION", "payload": {
+            "clientId": "player-1", "combatant": hero.model_dump(),
+        }}, identity)
+        return engine, manager, identity
+
+    @staticmethod
+    def burden(combatant_id, **extra):
+        return {
+            "type": "UPDATE_BURDEN",
+            "payload": {
+                "clientId": "player-1",
+                "combatantId": combatant_id,
+                "exhaustionLevel": 6,
+                "encumbrance": "overloaded",
+                "hp": {"current": 1, "max": 1},
+                "focus": {"current": 0, "max": 0},
+                **extra,
+            },
+        }
+
+    async def test_attacker_id_of_own_hero_cannot_update_another_player(self):
+        engine, manager, identity = await self.joined()
+        with self.assertRaisesRegex(ValueError, "seu personagem"):
+            await engine.handle_message("room", self.burden("other", attackerId="hero"), identity)
+        other = (await manager.get_state("room")).combatants["other"]
+        self.assertEqual((other.exhaustionLevel, other.encumbrance, other.hp.max), (0, "light", 20))
+
+    async def test_target_id_cannot_redirect_authorization_either(self):
+        engine, manager, identity = await self.joined()
+        with self.assertRaisesRegex(ValueError, "seu personagem"):
+            await engine.handle_message("room", self.burden("other", targetId="hero"), identity)
+        self.assertEqual((await manager.get_state("room")).combatants["other"].exhaustionLevel, 0)
+
+    async def test_owner_updates_only_their_own_combatant(self):
+        engine, manager, identity = await self.joined()
+        await engine.handle_message("room", self.burden("hero", attackerId="other"), identity)
+        state = await manager.get_state("room")
+        self.assertEqual(state.combatants["hero"].exhaustionLevel, 6)
+        self.assertEqual(state.combatants["other"].exhaustionLevel, 0)
+
+    async def test_invalid_payload_is_refused_before_authorization(self):
+        engine, manager, identity = await self.joined()
+        with self.assertRaises(ValueError):
+            await engine.handle_message("room", self.burden("hero", exhaustionLevel=9), identity)
+        self.assertEqual((await manager.get_state("room")).combatants["hero"].exhaustionLevel, 0)
