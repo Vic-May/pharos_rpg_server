@@ -199,3 +199,49 @@ class AdvanceTravelWeekPayload(BaseModel):
     """Mestre encerra a semana atual; o número esperado evita cliques repetidos."""
 
     expectedWeek: int = Field(ge=1)
+
+
+MAIL_ACK_LIMIT = 50
+
+
+class TravelCheckPayload(BaseModel):
+    """Resultado do teste da posição rolado no app."""
+
+    combatantId: str
+    label: str = Field(max_length=40)
+    total: int = Field(ge=-20, le=60)
+    rolls: list[int] = Field(default_factory=list, max_length=2)
+    bonus: int = Field(default=0, ge=-20, le=40)
+    autoFail: bool = False
+    dexterity: int = Field(default=0, ge=-10, le=20)
+    cookChoice: Literal["focus", "rations"] | None = None
+
+
+class TravelVerdictPayload(BaseModel):
+    """O Mestre diz se o teste da posição passou."""
+
+    combatantId: str
+    passed: bool
+
+
+class TravelPoolJoinPayload(BaseModel):
+    """Entrar no pool ou depositar mais; também atualiza o consumo do pet."""
+
+    combatantId: str
+    rations: int = Field(default=0, ge=0, le=999)
+    water: int = Field(default=0, ge=0, le=999)
+    petRations: int = Field(default=0, ge=0, le=99)
+    petWater: int = Field(default=0, ge=0, le=99)
+
+
+class TravelPoolLeavePayload(BaseModel):
+    """Sair do pool levando a parte que ainda não foi consumida."""
+
+    combatantId: str
+
+
+class TravelMailAckPayload(BaseModel):
+    """O app guardou estes resultados na ficha; o servidor pode apagá-los."""
+
+    combatantId: str
+    ids: list[str] = Field(max_length=MAIL_ACK_LIMIT)

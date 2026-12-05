@@ -3,7 +3,14 @@ from collections import defaultdict
 
 from app.managers.connection import ConnectionManager
 from app.models.domain import CombatSession
-from app.models.events import SetTravelPositionPayload, UpdateBurdenPayload
+from app.models.events import (
+    SetTravelPositionPayload,
+    TravelCheckPayload,
+    TravelMailAckPayload,
+    TravelPoolJoinPayload,
+    TravelPoolLeavePayload,
+    UpdateBurdenPayload,
+)
 from app.services.gm_service import GMService
 from app.services.player_service import PlayerService
 from app.services.travel_service import TravelService
@@ -21,12 +28,17 @@ GM_EVENTS = {
     "GM_START_TRAVEL",
     "GM_ADVANCE_TRAVEL_WEEK",
     "GM_END_TRAVEL",
+    "GM_TRAVEL_VERDICT",
 }
 
 # Validados antes da autorização, que usa só o combatantId do próprio evento.
 VALIDATED_PLAYER_EVENTS = {
     "UPDATE_BURDEN": UpdateBurdenPayload,
     "SET_TRAVEL_POSITION": SetTravelPositionPayload,
+    "TRAVEL_CHECK": TravelCheckPayload,
+    "TRAVEL_POOL_JOIN": TravelPoolJoinPayload,
+    "TRAVEL_POOL_LEAVE": TravelPoolLeavePayload,
+    "TRAVEL_MAIL_ACK": TravelMailAckPayload,
 }
 
 
@@ -285,6 +297,16 @@ class GameLogic:
                     await TravelService.end(state)
                 case "SET_TRAVEL_POSITION":
                     await TravelService.set_position(state, payload)
+                case "TRAVEL_CHECK":
+                    await TravelService.report_check(state, payload)
+                case "GM_TRAVEL_VERDICT":
+                    await TravelService.set_verdict(state, payload)
+                case "TRAVEL_POOL_JOIN":
+                    await TravelService.join_pool(state, payload)
+                case "TRAVEL_POOL_LEAVE":
+                    await TravelService.leave_pool(state, payload)
+                case "TRAVEL_MAIL_ACK":
+                    await TravelService.ack_mail(state, payload)
                 case "END_TURN":
                     await PlayerService.next_turn(state)
                 case "RESOLVE_ACTION":
@@ -317,6 +339,11 @@ class GameLogic:
                     "GM_ADVANCE_TRAVEL_WEEK",
                     "GM_END_TRAVEL",
                     "SET_TRAVEL_POSITION",
+                    "TRAVEL_CHECK",
+                    "GM_TRAVEL_VERDICT",
+                    "TRAVEL_POOL_JOIN",
+                    "TRAVEL_POOL_LEAVE",
+                    "TRAVEL_MAIL_ACK",
                 ]
                 if event_type in structural_events or previous_combatants != set(
                     state.combatants

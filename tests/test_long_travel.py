@@ -1,6 +1,7 @@
 """Viagem Longa: o Mestre conduz as semanas e cada jogador escolhe sua Posição."""
 
 import unittest
+from unittest.mock import patch
 
 from app.services.engine import GameLogic
 from tests.test_combat_regressions import MemoryManager, actor, session
@@ -96,3 +97,166 @@ class LongTravel(unittest.IsolatedAsyncioTestCase):
         state = await self.manager.get_state("room")
         raw = state.model_dump(exclude={"travel"})
         self.assertIsNone(type(state).model_validate(raw).travel)
+
+
+class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
+    """Pool de mantimentos, testes julgados pelo Mestre e o resultado da semana."""
+
+    async def asyncSetUp(self):
+        state = session(player("ana"), player("bia"), player("caio"))
+        self.manager = MemoryManager(state)
+        self.engine = GameLogic(self.manager)
+        self.gm = {"client_id": None, "role": None, "player_id": None}
+        await self.send("GM_CONNECT", {"clientId": "gm-1"}, self.gm)
+        self.ids = {}
+        for name in ("ana", "bia", "caio"):
+            identity = {"client_id": None, "role": None, "player_id": None}
+            await self.send("JOIN_SESSION", {"clientId": f"c-{name}", "combatant": player(name).model_dump()}, identity)
+            self.ids[name] = identity
+        await self.send("GM_START_TRAVEL", None, self.gm)
+
+    async def send(self, kind, payload=None, identity=None):
+        await self.engine.handle_message("room", {"type": kind, "payload": payload}, identity)
+
+    async def as_player(self, name, kind, **payload):
+        await self.send(kind, {"clientId": f"c-{name}", "combatantId": name, **payload}, self.ids[name])
+
+    async def state(self):
+        return await self.manager.get_state("room")
+
+    async def week_mail(self, name):
+        return [m for m in (await self.state()).travelMail.get(name, []) if m.kind == "week"][-1]
+
+    async def end_week(self, *dice):
+        week = (await self.state()).travel.week
+        with patch("app.services.travel_service.roll", side_effect=list(dice)):
+            await self.send("GM_ADVANCE_TRAVEL_WEEK", {"expectedWeek": week}, self.gm)
+
+    async def check(self, name, position, total=15, **extra):
+        await self.as_player(name, "SET_TRAVEL_POSITION", position=position)
+        await self.as_player(name, "TRAVEL_CHECK", label="Teste", total=total, rolls=[total], **extra)
+
+    async def test_check_is_reported_once_and_the_gm_decides(self):
+        await self.check("ana", "scout", total=12)
+        await self.as_player("ana", "TRAVEL_CHECK", label="Teste", total=20, rolls=[20])
+        travel = (await self.state()).travel
+        self.assertEqual((travel.checks["ana"].total, travel.checks["ana"].passed), (12, None))
+        with self.assertRaises(ValueError):
+            await self.as_player("ana", "GM_TRAVEL_VERDICT", passed=True)
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "ana", "passed": True}, self.gm)
+        self.assertTrue((await self.state()).travel.checks["ana"].passed)
+
+    async def test_auto_fail_cannot_be_overturned_and_changing_position_drops_the_check(self):
+        await self.check("ana", "hunter", autoFail=True)
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "ana", "passed": True}, self.gm)
+        self.assertIs((await self.state()).travel.checks["ana"].passed, False)
+        await self.as_player("ana", "SET_TRAVEL_POSITION", position="scout")
+        self.assertNotIn("ana", (await self.state()).travel.checks)
+
+    async def test_full_pool_pays_every_member_and_keeps_the_proportion(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=15, water=10)
+        await self.as_player("bia", "TRAVEL_POOL_JOIN", rations=5, water=10)
+        await self.end_week()
+        for name in ("ana", "bia"):
+            mail = await self.week_mail(name)
+            self.assertEqual((mail.rations.need, mail.rations.fromPool), (5, 5))
+            self.assertEqual((mail.water.need, mail.water.fromPool), (5, 5))
+        pool = (await self.state()).travel.pool
+        # 20 rações, 10 consumidas: cada um mantém metade do que pôs.
+        self.assertAlmostEqual(pool["ana"].rations, 7.5)
+        self.assertAlmostEqual(pool["bia"].rations, 2.5)
+        outside = await self.week_mail("caio")
+        self.assertEqual((outside.member, outside.rations.fromPool, outside.water.need), (False, 0, 5))
+
+    async def test_short_pool_is_split_and_each_completes_from_the_backpack(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=6, water=10)
+        await self.as_player("bia", "TRAVEL_POOL_JOIN", rations=0, water=0)
+        await self.end_week()
+        ana, bia = await self.week_mail("ana"), await self.week_mail("bia")
+        self.assertEqual((ana.rations.fromPool, bia.rations.fromPool), (3, 3))
+        self.assertEqual((ana.water.fromPool, bia.water.fromPool), (5, 5))
+        self.assertAlmostEqual((await self.state()).travel.pool["ana"].rations, 0)
+
+    async def test_pets_eat_from_the_pool(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=20, water=20, petRations=5, petWater=10)
+        await self.end_week()
+        mail = await self.week_mail("ana")
+        self.assertEqual((mail.petRations.need, mail.petRations.fromPool), (5, 5))
+        self.assertEqual((mail.petWater.need, mail.petWater.fromPool), (10, 10))
+        self.assertAlmostEqual((await self.state()).travel.pool["ana"].water, 5)
+
+    async def test_hunter_feeds_the_pool_or_their_own_backpack(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=0, water=10)
+        await self.check("ana", "hunter", dexterity=2)
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "ana", "passed": True}, self.gm)
+        await self.check("caio", "hunter", dexterity=2)
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "caio", "passed": False}, self.gm)
+        await self.end_week(4, 3, 4, 3)
+        ana, caio = await self.week_mail("ana"), await self.week_mail("caio")
+        self.assertEqual((ana.rationsHuntedToPool, ana.rations.fromPool), (9, 5))
+        self.assertAlmostEqual((await self.state()).travel.pool["ana"].rations, 4)
+        self.assertEqual((caio.rationsGained, caio.dice["hunt"]), (4, [4, 3]), "falhou: metade de 9")
+
+    async def test_unjudged_checks_have_no_effect(self):
+        await self.check("caio", "hunter")
+        await self.end_week()
+        mail = await self.week_mail("caio")
+        self.assertEqual((mail.rationsGained, mail.passed), (0, None))
+
+    async def test_savings_lower_the_pool_or_the_saver_own_need(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=20, water=20)
+        await self.as_player("bia", "TRAVEL_POOL_JOIN", rations=0, water=0)
+        await self.check("ana", "quartermaster")
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "ana", "passed": True}, self.gm)
+        await self.check("caio", "cook", cookChoice="rations")
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "caio", "passed": True}, self.gm)
+        await self.end_week(3, 2)
+        ana, bia, caio = [await self.week_mail(n) for n in ("ana", "bia", "caio")]
+        self.assertEqual(ana.rationsSaved, 3)
+        self.assertEqual(ana.rations.need + bia.rations.need, 7, "10 − 3 poupadas")
+        self.assertAlmostEqual((await self.state()).travel.pool["ana"].rations, 13)
+        self.assertEqual((caio.rations.need, caio.rationsSaved), (3, 2), "fora do pool poupa só para si")
+
+    async def test_cook_temporary_focus(self):
+        await self.check("caio", "cook", cookChoice="focus")
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "caio", "passed": True}, self.gm)
+        await self.end_week(3)
+        mail = await self.week_mail("caio")
+        self.assertEqual((mail.temporaryFocus, mail.rations.need), (3, 5))
+
+    async def test_leaving_pays_back_the_whole_part_and_shares_the_fraction(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=15, water=10)
+        await self.as_player("bia", "TRAVEL_POOL_JOIN", rations=5, water=10)
+        await self.end_week()
+        await self.as_player("ana", "TRAVEL_POOL_LEAVE")
+        state = await self.state()
+        payout = [m for m in state.travelMail["ana"] if m.kind == "payout"][-1]
+        self.assertEqual((payout.payoutRations, payout.payoutWater), (7, 5))
+        self.assertAlmostEqual(state.travel.pool["bia"].rations, 3.0, msg="2,5 + a fração 0,5")
+
+    async def test_ending_the_travel_pays_everyone_and_keeps_the_results(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=12, water=7)
+        await self.end_week()
+        await self.send("GM_END_TRAVEL", None, self.gm)
+        state = await self.state()
+        self.assertIsNone(state.travel)
+        kinds = [m.kind for m in state.travelMail["ana"]]
+        self.assertEqual(kinds, ["week", "payout"])
+        self.assertEqual(state.travelMail["ana"][-1].payoutRations, 7)
+
+    async def test_mail_ack_removes_only_own_results(self):
+        await self.end_week()
+        ana_mail = (await self.state()).travelMail["ana"][0].id
+        with self.assertRaisesRegex(ValueError, "seu personagem"):
+            await self.send("TRAVEL_MAIL_ACK", {"clientId": "c-bia", "combatantId": "ana", "ids": [ana_mail]}, self.ids["bia"])
+        await self.as_player("ana", "TRAVEL_MAIL_ACK", ids=[ana_mail])
+        state = await self.state()
+        self.assertNotIn("ana", state.travelMail)
+        self.assertIn("bia", state.travelMail)
+
+    async def test_players_only_manage_their_own_pool_part(self):
+        with self.assertRaisesRegex(ValueError, "seu personagem"):
+            await self.send("TRAVEL_POOL_JOIN", {"clientId": "c-ana", "combatantId": "bia", "rations": 5}, self.ids["ana"])
+        with self.assertRaises(ValueError):
+            await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=-1)
+        self.assertEqual((await self.state()).travel.pool, {})
