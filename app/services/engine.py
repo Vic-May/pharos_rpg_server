@@ -3,9 +3,10 @@ from collections import defaultdict
 
 from app.managers.connection import ConnectionManager
 from app.models.domain import CombatSession
-from app.models.events import UpdateBurdenPayload
+from app.models.events import SetTravelPositionPayload, UpdateBurdenPayload
 from app.services.gm_service import GMService
 from app.services.player_service import PlayerService
+from app.services.travel_service import TravelService
 
 
 GM_EVENTS = {
@@ -17,6 +18,15 @@ GM_EVENTS = {
     "END_COMBAT",
     "APPLY_CONDITION",
     "REMOVE_CONDITION",
+    "GM_START_TRAVEL",
+    "GM_ADVANCE_TRAVEL_WEEK",
+    "GM_END_TRAVEL",
+}
+
+# Validados antes da autorização, que usa só o combatantId do próprio evento.
+VALIDATED_PLAYER_EVENTS = {
+    "UPDATE_BURDEN": UpdateBurdenPayload,
+    "SET_TRAVEL_POSITION": SetTravelPositionPayload,
 }
 
 
@@ -117,7 +127,7 @@ class GameLogic:
                 self._authorize_sheet(state, active_id, identity)
             return
 
-        if event_type == "UPDATE_BURDEN":
+        if event_type in VALIDATED_PLAYER_EVENTS:
             # Autoriza exatamente o combatente que o serviço vai atualizar.
             actor_id = payload.get("combatantId")
         else:
@@ -231,15 +241,17 @@ class GameLogic:
                 "END_TURN",
                 "END_COMBAT",
                 "GM_CONNECT",
+                "GM_START_TRAVEL",
+                "GM_END_TRAVEL",
             ]:
                 return
 
             # 4. Processamento da Lógica
             previous_combatants = set(state.combatants)
-            if event_type == "UPDATE_BURDEN":
+            if event_type in VALIDATED_PLAYER_EVENTS:
                 # Valida antes de autorizar e repassa só os campos do evento:
                 # um attackerId/targetId extra não pode desviar a autorização.
-                validated = UpdateBurdenPayload(**payload).model_dump()
+                validated = VALIDATED_PLAYER_EVENTS[event_type](**payload).model_dump()
                 if "clientId" in payload:
                     validated["clientId"] = payload["clientId"]
                 payload = validated
@@ -265,6 +277,14 @@ class GameLogic:
                     await PlayerService.change_stance(state, payload)
                 case "UPDATE_BURDEN":
                     await PlayerService.update_burden(state, payload)
+                case "GM_START_TRAVEL":
+                    await TravelService.start(state)
+                case "GM_ADVANCE_TRAVEL_WEEK":
+                    await TravelService.advance_week(state, payload)
+                case "GM_END_TRAVEL":
+                    await TravelService.end(state)
+                case "SET_TRAVEL_POSITION":
+                    await TravelService.set_position(state, payload)
                 case "END_TURN":
                     await PlayerService.next_turn(state)
                 case "RESOLVE_ACTION":
@@ -292,6 +312,11 @@ class GameLogic:
                     "GM_ADVANCE_PHASE",
                     # Muda máximos, deslocamento e ações: todos recebem o estado.
                     "UPDATE_BURDEN",
+                    # A viagem vive no estado da sessão: todos recebem a mudança.
+                    "GM_START_TRAVEL",
+                    "GM_ADVANCE_TRAVEL_WEEK",
+                    "GM_END_TRAVEL",
+                    "SET_TRAVEL_POSITION",
                 ]
                 if event_type in structural_events or previous_combatants != set(
                     state.combatants

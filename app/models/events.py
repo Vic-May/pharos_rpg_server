@@ -186,3 +186,16 @@ class UpdateBurdenPayload(BaseModel):
     hp: StatsPairPayload
     focus: StatsPairPayload
     speed: Optional[str] = None
+
+
+class SetTravelPositionPayload(BaseModel):
+    """Jogador escolhe (ou deixa) sua Posição de Viagem."""
+
+    combatantId: str
+    position: Literal["navigator", "hunter", "scout", "quartermaster", "cook"] | None = None
+
+
+class AdvanceTravelWeekPayload(BaseModel):
+    """Mestre encerra a semana atual; o número esperado evita cliques repetidos."""
+
+    expectedWeek: int = Field(ge=1)
