@@ -1,15 +1,43 @@
 """Viagem Longa (Livro de Regras, Exploração).
 
 O Mestre abre a viagem e encerra cada semana; cada jogador escolhe a sua
-Posição de Viagem. O fechamento da semana na ficha (rações, Descanso Longo,
-Exaustão) acontece no app de cada jogador.
+Posição de Viagem e rola o teste dela no app, e o Mestre diz se passou.
+
+Os jogadores podem juntar rações e água num pool do grupo. Ao fim da semana
+o servidor:
+1. soma a caça (2d6 + Destreza; metade se o Caçador falhar) ao pool, ou à
+   mochila de quem caçou fora do pool;
+2. desconta a economia (1d6 do Mestre-de-Quartéis ou do Cozinheiro que
+   passou) do consumo do pool, ou do próprio consumo de quem não está nele;
+3. paga 5 rações e 5 águas por membro, mais o consumo semanal do pet. Se não
+   houver para todos, divide o que há proporcionalmente e cada um completa
+   com a própria mochila;
+4. entrega a cada jogador o resultado da semana (`travelMail`). O Descanso
+   Longo e a Exaustão são aplicados na ficha, no app.
 """
 
+import math
+import random
 from uuid import uuid4
 
 from app.core.utils import static_method_log
-from app.models.domain import CombatSession, TravelState
-from app.models.events import AdvanceTravelWeekPayload, SetTravelPositionPayload
+from app.models.domain import (
+    CombatSession,
+    PoolMember,
+    SupplyShare,
+    TravelCheck,
+    TravelMail,
+    TravelState,
+)
+from app.models.events import (
+    AdvanceTravelWeekPayload,
+    SetTravelPositionPayload,
+    TravelCheckPayload,
+    TravelMailAckPayload,
+    TravelPoolJoinPayload,
+    TravelPoolLeavePayload,
+    TravelVerdictPayload,
+)
 
 POSITION_LABELS = {
     "navigator": "Navegador",
@@ -18,6 +46,88 @@ POSITION_LABELS = {
     "quartermaster": "Mestre-de-Quartéis",
     "cook": "Cozinheiro",
 }
+
+RATIONS_PER_WEEK = 5
+WATER_PER_WEEK = 5
+# Resultados guardados por jogador até o app buscá-los.
+MAIL_LIMIT = 20
+
+
+def roll(sides: int) -> int:
+    """Dado do servidor; os testes trocam por valores fixos."""
+    return random.randint(1, sides)
+
+
+def _post(state: CombatSession, combatant_id: str, mail: TravelMail) -> None:
+    box = state.travelMail.setdefault(combatant_id, [])
+    box.append(mail)
+    del box[:-MAIL_LIMIT]
+
+
+def _pool_total(pool: dict[str, PoolMember], field: str) -> float:
+    return sum(getattr(member, field) for member in pool.values())
+
+
+def _split(available: int, needs: dict[str, int]) -> dict[str, int]:
+    """Quanto o pool paga a cada um: tudo se der, senão a parte proporcional."""
+    total = sum(needs.values())
+    if total <= available:
+        return dict(needs)
+    if total == 0:
+        return {key: 0 for key in needs}
+    exact = {key: available * need / total for key, need in needs.items()}
+    shares = {key: math.floor(value) for key, value in exact.items()}
+    # O que sobra do arredondamento vai para quem perdeu mais fração.
+    leftover = available - sum(shares.values())
+    for key in sorted(exact, key=lambda k: exact[k] - shares[k], reverse=True)[:leftover]:
+        shares[key] += 1
+    return shares
+
+
+def _reduce(needs: dict[str, int], amount: int) -> dict[str, int]:
+    """Distribui a economia de rações entre os membros, uma por vez."""
+    needs = dict(needs)
+    while amount > 0 and any(needs.values()):
+        for key in sorted(needs):
+            if amount > 0 and needs[key] > 0:
+                needs[key] -= 1
+                amount -= 1
+    return needs
+
+
+def _consume(pool: dict[str, PoolMember], field: str, amount: int) -> None:
+    """Tira do pool mantendo a proporção da parte de cada membro."""
+    total = _pool_total(pool, field)
+    if amount <= 0 or total <= 0:
+        return
+    factor = max(0.0, (total - amount) / total)
+    for member in pool.values():
+        setattr(member, field, getattr(member, field) * factor)
+
+
+def _leave(state: CombatSession, travel: TravelState, combatant_id: str) -> None:
+    """Sai do pool levando a parte inteira; a fração fica com os outros."""
+    member = travel.pool.pop(combatant_id, None)
+    if member is None:
+        return
+    payout = {}
+    for field in ("rations", "water"):
+        balance = getattr(member, field)
+        payout[field] = math.floor(balance + 1e-9)
+        remainder = balance - payout[field]
+        total = _pool_total(travel.pool, field)
+        if remainder > 0 and travel.pool:
+            for other in travel.pool.values():
+                share = getattr(other, field) / total if total > 0 else 1 / len(travel.pool)
+                setattr(other, field, getattr(other, field) + remainder * share)
+    _post(state, combatant_id, TravelMail(
+        id=uuid4().hex, kind="payout", travelId=travel.id,
+        payoutRations=payout["rations"], payoutWater=payout["water"],
+    ))
+    name = state.combatants[combatant_id].name if combatant_id in state.combatants else combatant_id
+    state.logs.append(
+        f"🎒 {name} saiu do pool levando {payout['rations']} ração(ões) e {payout['water']} água(s)."
+    )
 
 
 class TravelService:
@@ -31,22 +141,13 @@ class TravelService:
 
     @staticmethod
     @static_method_log
-    async def advance_week(state: CombatSession, payload: dict):
-        data = AdvanceTravelWeekPayload(**payload)
-        travel = state.travel
-        if travel is None or travel.week != data.expectedWeek:
-            return
-        state.logs.append(
-            f"🧭 Fim da Semana {travel.week} de viagem: cada jogador fecha a semana na ficha."
-        )
-        travel.week += 1
-
-    @staticmethod
-    @static_method_log
     async def end(state: CombatSession):
-        if state.travel is None:
+        travel = state.travel
+        if travel is None:
             return
-        weeks = state.travel.week - 1
+        for combatant_id in list(travel.pool):
+            _leave(state, travel, combatant_id)
+        weeks = travel.week - 1
         state.travel = None
         state.logs.append(f"🏁 O Mestre encerrou a Viagem Longa ({weeks} semana(s) concluída(s)).")
 
@@ -58,13 +159,173 @@ class TravelService:
         combatant = state.combatants.get(data.combatantId)
         if travel is None or combatant is None or combatant.type != "player":
             return
-        if data.position is None:
-            if travel.positions.pop(data.combatantId, None):
-                state.logs.append(f"{combatant.name} deixou a Posição de Viagem.")
-            return
         if travel.positions.get(data.combatantId) == data.position:
+            return
+        # Trocar de posição descarta o teste já rolado nesta semana.
+        travel.checks.pop(data.combatantId, None)
+        if data.position is None:
+            travel.positions.pop(data.combatantId, None)
+            state.logs.append(f"{combatant.name} deixou a Posição de Viagem.")
             return
         travel.positions[data.combatantId] = data.position
         state.logs.append(
             f"🧭 {combatant.name} assumiu a posição de {POSITION_LABELS[data.position]}."
         )
+
+    @staticmethod
+    @static_method_log
+    async def report_check(state: CombatSession, payload: dict):
+        data = TravelCheckPayload(**payload)
+        travel = state.travel
+        combatant = state.combatants.get(data.combatantId)
+        position = travel.positions.get(data.combatantId) if travel else None
+        # Um teste por semana, da posição atual.
+        if combatant is None or position is None or data.combatantId in travel.checks:
+            return
+        travel.checks[data.combatantId] = TravelCheck(
+            position=position,
+            label=data.label,
+            total=data.total,
+            rolls=data.rolls,
+            bonus=data.bonus,
+            autoFail=data.autoFail,
+            dexterity=data.dexterity,
+            cookChoice=data.cookChoice if position == "cook" else None,
+            passed=False if data.autoFail else None,
+        )
+        state.logs.append(
+            f"🎲 {combatant.name} ({POSITION_LABELS[position]}): {data.label} = {data.total}"
+            + (" (falha automática)" if data.autoFail else "")
+        )
+
+    @staticmethod
+    @static_method_log
+    async def set_verdict(state: CombatSession, payload: dict):
+        data = TravelVerdictPayload(**payload)
+        check = state.travel.checks.get(data.combatantId) if state.travel else None
+        if check is None or check.autoFail:
+            return
+        check.passed = data.passed
+
+    @staticmethod
+    @static_method_log
+    async def join_pool(state: CombatSession, payload: dict):
+        data = TravelPoolJoinPayload(**payload)
+        travel = state.travel
+        combatant = state.combatants.get(data.combatantId)
+        if travel is None or combatant is None or combatant.type != "player":
+            return
+        member = travel.pool.setdefault(data.combatantId, PoolMember())
+        member.rations += data.rations
+        member.water += data.water
+        member.petRations = data.petRations
+        member.petWater = data.petWater
+        state.logs.append(
+            f"🎒 {combatant.name} pôs no pool {data.rations} ração(ões) e {data.water} água(s)."
+        )
+
+    @staticmethod
+    @static_method_log
+    async def leave_pool(state: CombatSession, payload: dict):
+        data = TravelPoolLeavePayload(**payload)
+        if state.travel is not None:
+            _leave(state, state.travel, data.combatantId)
+
+    @staticmethod
+    @static_method_log
+    async def advance_week(state: CombatSession, payload: dict):
+        data = AdvanceTravelWeekPayload(**payload)
+        travel = state.travel
+        if travel is None or travel.week != data.expectedWeek:
+            return
+
+        players = [cid for cid, c in state.combatants.items() if c.type == "player"]
+        members = [cid for cid in players if cid in travel.pool]
+        mails = {
+            cid: TravelMail(
+                id=uuid4().hex, kind="week", travelId=travel.id, week=travel.week,
+                member=cid in travel.pool, position=travel.positions.get(cid),
+                rations=SupplyShare(need=RATIONS_PER_WEEK),
+                water=SupplyShare(need=WATER_PER_WEEK),
+            )
+            for cid in players
+        }
+
+        # 1-2. Caça e economia de quem teve o teste julgado.
+        hunted_to_pool = 0
+        pool_savings = 0
+        for cid, check in travel.checks.items():
+            mail = mails.get(cid)
+            if mail is None:
+                continue
+            mail.passed = check.passed
+            if check.passed is None:
+                continue
+            if check.position == "hunter":
+                dice = [roll(6), roll(6)]
+                mail.dice["hunt"] = dice
+                total = max(0, sum(dice) + check.dexterity)
+                gained = total if check.passed else total // 2
+                if mail.member:
+                    mail.rationsHuntedToPool = gained
+                    hunted_to_pool += gained
+                else:
+                    mail.rationsGained = gained
+            elif check.passed and check.position == "cook" and check.cookChoice == "focus":
+                mail.temporaryFocus = roll(4)
+                mail.dice["cookFocus"] = [mail.temporaryFocus]
+            elif check.passed and check.position in ("quartermaster", "cook"):
+                saved = roll(6)
+                mail.dice["saved"] = [saved]
+                mail.rationsSaved = saved
+                if mail.member:
+                    pool_savings += saved
+                else:
+                    mail.rations.need = max(0, mail.rations.need - saved)
+
+        # A caça entra no pool dividida igualmente entre os membros.
+        for cid in members:
+            travel.pool[cid].rations += hunted_to_pool / len(members)
+
+        # 3. O pool paga a semana dos membros (e dos pets), dividindo se faltar.
+        for field, own_need, pet_field in (
+            ("rations", RATIONS_PER_WEEK, "petRations"),
+            ("water", WATER_PER_WEEK, "petWater"),
+        ):
+            own = {cid: own_need for cid in members}
+            pets = {cid: getattr(travel.pool[cid], pet_field) for cid in members}
+            if field == "rations":
+                # A economia vale para o grupo: primeiro o consumo dos jogadores.
+                reduced = _reduce(own, pool_savings)
+                leftover = pool_savings - (sum(own.values()) - sum(reduced.values()))
+                own, pets = reduced, _reduce(pets, leftover)
+            needs = {cid: own[cid] + pets[cid] for cid in members}
+            available = math.floor(_pool_total(travel.pool, field) + 1e-9)
+            paid = _split(available, needs)
+            _consume(travel.pool, field, sum(paid.values()))
+            for cid in members:
+                mail = mails[cid]
+                own_paid = min(own[cid], paid[cid])
+                setattr(mail, field, SupplyShare(need=own[cid], fromPool=own_paid))
+                setattr(mail, f"pet{field[0].upper()}{field[1:]}",
+                        SupplyShare(need=pets[cid], fromPool=paid[cid] - own_paid))
+
+        for cid, mail in mails.items():
+            _post(state, cid, mail)
+        state.logs.append(
+            f"🧭 Fim da Semana {travel.week} de viagem: cada jogador fecha a semana na ficha."
+        )
+        travel.week += 1
+        travel.checks = {}
+
+    @staticmethod
+    @static_method_log
+    async def ack_mail(state: CombatSession, payload: dict):
+        data = TravelMailAckPayload(**payload)
+        box = state.travelMail.get(data.combatantId)
+        if not box:
+            return
+        done = set(data.ids)
+        box[:] = [mail for mail in box if mail.id not in done]
+        if not box:
+            del state.travelMail[data.combatantId]
