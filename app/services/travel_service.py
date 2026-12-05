@@ -51,6 +51,7 @@ RATIONS_PER_WEEK = 5
 WATER_PER_WEEK = 5
 # Resultados guardados por jogador até o app buscá-los.
 MAIL_LIMIT = 20
+PET_SHARE_FIELD = {"rations": "petRations", "water": "petWater"}
 
 
 def roll(sides: int) -> int:
@@ -128,6 +129,71 @@ def _leave(state: CombatSession, travel: TravelState, combatant_id: str) -> None
     state.logs.append(
         f"🎒 {name} saiu do pool levando {payout['rations']} ração(ões) e {payout['water']} água(s)."
     )
+
+
+def _resolve_checks(travel: TravelState, mails: dict[str, TravelMail]) -> int:
+    """Caça e economia dos testes julgados. Devolve a economia que vale para o pool."""
+    hunted_to_pool = 0
+    pool_savings = 0
+    for cid, check in travel.checks.items():
+        mail = mails.get(cid)
+        if mail is None:
+            continue
+        mail.passed = check.passed
+        if check.passed is None:
+            continue
+        if check.position == "hunter":
+            dice = [roll(6), roll(6)]
+            mail.dice["hunt"] = dice
+            total = max(0, sum(dice) + check.dexterity)
+            gained = total if check.passed else total // 2
+            if mail.member:
+                mail.rationsHuntedToPool = gained
+                hunted_to_pool += gained
+            else:
+                mail.rationsGained = gained
+        elif check.passed and check.position == "cook" and check.cookChoice == "focus":
+            mail.temporaryFocus = roll(4)
+            mail.dice["cookFocus"] = [mail.temporaryFocus]
+        elif check.passed and check.position in ("quartermaster", "cook"):
+            saved = roll(6)
+            mail.dice["saved"] = [saved]
+            mail.rationsSaved = saved
+            if mail.member:
+                pool_savings += saved
+            else:
+                mail.rations.need = max(0, mail.rations.need - saved)
+
+    # A caça entra no pool dividida igualmente entre os membros presentes.
+    members = [cid for cid, mail in mails.items() if mail.member]
+    for cid in members:
+        travel.pool[cid].rations += hunted_to_pool / len(members)
+    return pool_savings
+
+
+def _pay_week(
+    travel: TravelState, mails: dict[str, TravelMail], members: list[str], pool_savings: int,
+) -> None:
+    """O pool paga a semana dos membros e dos pets, dividindo se faltar."""
+    for field, own_need, pet_field in (
+        ("rations", RATIONS_PER_WEEK, "petRations"),
+        ("water", WATER_PER_WEEK, "petWater"),
+    ):
+        own = {cid: own_need for cid in members}
+        pets = {cid: getattr(travel.pool[cid], pet_field) for cid in members}
+        if field == "rations":
+            # A economia vale para o grupo: primeiro o consumo dos jogadores.
+            reduced = _reduce(own, pool_savings)
+            leftover = pool_savings - (sum(own.values()) - sum(reduced.values()))
+            own, pets = reduced, _reduce(pets, leftover)
+        needs = {cid: own[cid] + pets[cid] for cid in members}
+        available = math.floor(_pool_total(travel.pool, field) + 1e-9)
+        paid = _split(available, needs)
+        _consume(travel.pool, field, sum(paid.values()))
+        for cid in members:
+            own_paid = min(own[cid], paid[cid])
+            setattr(mails[cid], field, SupplyShare(need=own[cid], fromPool=own_paid))
+            setattr(mails[cid], PET_SHARE_FIELD[field], SupplyShare(need=pets[cid], fromPool=paid[cid] - own_paid))
 
 
 class TravelService:
@@ -214,6 +280,12 @@ class TravelService:
         travel = state.travel
         combatant = state.combatants.get(data.combatantId)
         if travel is None or combatant is None or combatant.type != "player":
+            # O app já tirou da mochila: devolve, para nada se perder.
+            if data.rations or data.water:
+                _post(state, data.combatantId, TravelMail(
+                    id=uuid4().hex, kind="payout", travelId=travel.id if travel else "",
+                    payoutRations=data.rations, payoutWater=data.water,
+                ))
             return
         member = travel.pool.setdefault(data.combatantId, PoolMember())
         member.rations += data.rations
@@ -251,64 +323,8 @@ class TravelService:
             for cid in players
         }
 
-        # 1-2. Caça e economia de quem teve o teste julgado.
-        hunted_to_pool = 0
-        pool_savings = 0
-        for cid, check in travel.checks.items():
-            mail = mails.get(cid)
-            if mail is None:
-                continue
-            mail.passed = check.passed
-            if check.passed is None:
-                continue
-            if check.position == "hunter":
-                dice = [roll(6), roll(6)]
-                mail.dice["hunt"] = dice
-                total = max(0, sum(dice) + check.dexterity)
-                gained = total if check.passed else total // 2
-                if mail.member:
-                    mail.rationsHuntedToPool = gained
-                    hunted_to_pool += gained
-                else:
-                    mail.rationsGained = gained
-            elif check.passed and check.position == "cook" and check.cookChoice == "focus":
-                mail.temporaryFocus = roll(4)
-                mail.dice["cookFocus"] = [mail.temporaryFocus]
-            elif check.passed and check.position in ("quartermaster", "cook"):
-                saved = roll(6)
-                mail.dice["saved"] = [saved]
-                mail.rationsSaved = saved
-                if mail.member:
-                    pool_savings += saved
-                else:
-                    mail.rations.need = max(0, mail.rations.need - saved)
-
-        # A caça entra no pool dividida igualmente entre os membros.
-        for cid in members:
-            travel.pool[cid].rations += hunted_to_pool / len(members)
-
-        # 3. O pool paga a semana dos membros (e dos pets), dividindo se faltar.
-        for field, own_need, pet_field in (
-            ("rations", RATIONS_PER_WEEK, "petRations"),
-            ("water", WATER_PER_WEEK, "petWater"),
-        ):
-            own = {cid: own_need for cid in members}
-            pets = {cid: getattr(travel.pool[cid], pet_field) for cid in members}
-            if field == "rations":
-                # A economia vale para o grupo: primeiro o consumo dos jogadores.
-                reduced = _reduce(own, pool_savings)
-                leftover = pool_savings - (sum(own.values()) - sum(reduced.values()))
-                own, pets = reduced, _reduce(pets, leftover)
-            needs = {cid: own[cid] + pets[cid] for cid in members}
-            available = math.floor(_pool_total(travel.pool, field) + 1e-9)
-            paid = _split(available, needs)
-            _consume(travel.pool, field, sum(paid.values()))
-            for cid in members:
-                mail = mails[cid]
-                own_paid = min(own[cid], paid[cid])
-                setattr(mail, field, SupplyShare(need=own[cid], fromPool=own_paid))
-                setattr(mail, f"pet{field[0].upper()}{field[1:]}",
-                        SupplyShare(need=pets[cid], fromPool=paid[cid] - own_paid))
+        pool_savings = _resolve_checks(travel, mails)
+        _pay_week(travel, mails, members, pool_savings)
 
         for cid, mail in mails.items():
             _post(state, cid, mail)
