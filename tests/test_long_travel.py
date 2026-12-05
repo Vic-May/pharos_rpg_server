@@ -266,3 +266,29 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
         await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=4, water=2)
         payout = (await self.state()).travelMail["ana"][-1]
         self.assertEqual((payout.kind, payout.payoutRations, payout.payoutWater), ("payout", 4, 2))
+
+    async def test_removed_player_takes_their_pool_part_back(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=6, water=3)
+        await self.as_player("ana", "SET_TRAVEL_POSITION", position="scout")
+        await self.send("GM_REMOVE_COMBATANT", {"combatantId": "ana"}, self.gm)
+        state = await self.state()
+        self.assertNotIn("ana", state.travel.pool)
+        self.assertNotIn("ana", state.travel.positions)
+        payout = state.travelMail["ana"][-1]
+        self.assertEqual((payout.kind, payout.payoutRations, payout.payoutWater), ("payout", 6, 3))
+
+    async def test_resent_deposit_counts_once_and_gets_a_receipt(self):
+        for _ in range(2):
+            await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=4, water=2, requestId="dep-1")
+        state = await self.state()
+        self.assertAlmostEqual(state.travel.pool["ana"].rations, 4)
+        receipts = [m for m in state.travelMail["ana"] if m.kind == "receipt"]
+        self.assertEqual([m.requestId for m in receipts], ["dep-1"])
+
+    async def test_resent_deposit_after_the_travel_ended_is_not_refunded_twice(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=4, water=2, requestId="dep-1")
+        await self.send("GM_END_TRAVEL", None, self.gm)
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=4, water=2, requestId="dep-1")
+        payouts = [m for m in (await self.state()).travelMail["ana"] if m.kind == "payout"]
+        self.assertEqual(len(payouts), 1, "só a devolução do fim da viagem")
+        self.assertEqual(payouts[0].payoutRations, 4)
