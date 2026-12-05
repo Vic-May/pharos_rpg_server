@@ -110,6 +110,10 @@ class GMService:
 
         # 1. Recupera nome para o log antes de deletar
         name = state.combatants[c_id].name
+        # Na Viagem Longa, quem sai leva a parte do pool (antes de sumir da sessão).
+        from app.services.travel_service import TravelService
+
+        TravelService.remove_member(state, c_id)
 
         # 2. Descobre o índice dele na ordem atual
         try:

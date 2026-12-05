@@ -51,6 +51,8 @@ RATIONS_PER_WEEK = 5
 WATER_PER_WEEK = 5
 # Resultados guardados por jogador até o app buscá-los.
 MAIL_LIMIT = 20
+# Pedidos de depósito lembrados para ignorar reenvios.
+REQUEST_LIMIT = 200
 PET_SHARE_FIELD = {"rations": "petRations", "water": "petWater"}
 
 
@@ -279,11 +281,18 @@ class TravelService:
         data = TravelPoolJoinPayload(**payload)
         travel = state.travel
         combatant = state.combatants.get(data.combatantId)
+        if data.requestId:
+            # Reenvio de um depósito já tratado: o recibo ou a devolução já existe.
+            if data.requestId in state.travelRequests:
+                return
+            state.travelRequests.append(data.requestId)
+            del state.travelRequests[:-REQUEST_LIMIT]
         if travel is None or combatant is None or combatant.type != "player":
             # O app já tirou da mochila: devolve, para nada se perder.
-            if data.rations or data.water:
+            if data.rations or data.water or data.requestId:
                 _post(state, data.combatantId, TravelMail(
                     id=uuid4().hex, kind="payout", travelId=travel.id if travel else "",
+                    requestId=data.requestId,
                     payoutRations=data.rations, payoutWater=data.water,
                 ))
             return
@@ -292,9 +301,21 @@ class TravelService:
         member.water += data.water
         member.petRations = data.petRations
         member.petWater = data.petWater
+        if data.requestId:
+            _post(state, data.combatantId, TravelMail(
+                id=uuid4().hex, kind="receipt", travelId=travel.id, requestId=data.requestId,
+            ))
         state.logs.append(
             f"🎒 {combatant.name} pôs no pool {data.rations} ração(ões) e {data.water} água(s)."
         )
+
+    @staticmethod
+    def remove_member(state: CombatSession, combatant_id: str) -> None:
+        """Jogador removido da sessão: sai do pool levando a parte dele."""
+        if state.travel is not None:
+            _leave(state, state.travel, combatant_id)
+            state.travel.positions.pop(combatant_id, None)
+            state.travel.checks.pop(combatant_id, None)
 
     @staticmethod
     @static_method_log

@@ -232,6 +232,8 @@ class TravelPoolJoinPayload(BaseModel):
     water: int = Field(default=0, ge=0, le=999)
     petRations: int = Field(default=0, ge=0, le=99)
     petWater: int = Field(default=0, ge=0, le=99)
+    # Identifica o depósito para o app poder reenviar sem contar duas vezes.
+    requestId: str | None = Field(default=None, max_length=64)
 
 
 class TravelPoolLeavePayload(BaseModel):

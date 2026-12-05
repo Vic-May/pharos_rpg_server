@@ -248,7 +248,8 @@ class TravelMail(BaseModel):
     """
 
     id: str
-    kind: Literal["week", "payout"]
+    # receipt: depósito no pool registrado (o app para de reenviar).
+    kind: Literal["week", "payout", "receipt"]
     travelId: str
     week: int | None = None
     member: bool = False
@@ -266,6 +267,8 @@ class TravelMail(BaseModel):
     rationsSaved: int = 0
     temporaryFocus: int = 0
     dice: dict[str, list[int]] = Field(default_factory=dict)
+    # Pedido de depósito a que esta devolução ou recibo responde.
+    requestId: str | None = None
     # Devolução ao sair do pool.
     payoutRations: int = 0
     payoutWater: int = 0
@@ -285,3 +288,7 @@ class CombatSession(BaseModel):
     travel: TravelState | None = None
     # combatantId -> resultados ainda não guardados na ficha.
     travelMail: dict[str, list[TravelMail]] = Field(default_factory=dict)
+    # Pedidos de depósito já tratados: o app reenvia ao reconectar e o
+    # servidor não pode contar duas vezes. Na sessão, não na viagem, para
+    # valer também depois do fim da viagem.
+    travelRequests: list[str] = Field(default_factory=list)
