@@ -226,6 +226,19 @@ class Combatant(BaseModel):
     legendaryActionsRemaining: int = Field(default=0, ge=0)
 
 
+TravelPosition = Literal["navigator", "hunter", "scout", "quartermaster", "cook"]
+
+
+class TravelState(BaseModel):
+    """Viagem Longa (Livro de Regras): turnos de uma semana e Posições de Viagem."""
+
+    id: str
+    week: int = Field(default=1, ge=1)
+    # combatantId -> posição. Uma posição por jogador; várias pessoas podem
+    # dividir a mesma posição para auxiliar.
+    positions: dict[str, TravelPosition] = Field(default_factory=dict)
+
+
 class CombatSession(BaseModel):
     session_id: str
     turn_index: int = 0
@@ -240,6 +253,7 @@ class CombatSession(BaseModel):
     last_event: dict | None = None
     gmClientId: str | None = None
     combatantOwners: dict[str, str] = Field(default_factory=dict)
+    travel: TravelState | None = None
 
     @classmethod
     def load_json(cls, raw: str | bytes) -> "CombatSession":

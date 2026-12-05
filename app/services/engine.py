@@ -6,16 +6,19 @@ from app.models.domain import CombatSession
 from app.models.events import (
     ConditionSavePayload,
     GMUpdateCombatantPayload,
+    SetTravelPositionPayload,
     UpdateBurdenPayload,
 )
 from app.services.gm_service import GMService
 from app.services.player_service import PlayerService
+from app.services.travel_service import TravelService
 from app.services.turn_order import actor_id as turn_actor_id
 
 # Validados antes da autorização, que usa só o combatantId do próprio evento.
 VALIDATED_PLAYER_EVENTS = {
     "UPDATE_BURDEN": UpdateBurdenPayload,
     "CONDITION_SAVE": ConditionSavePayload,
+    "SET_TRAVEL_POSITION": SetTravelPositionPayload,
 }
 
 GM_EVENTS = {
@@ -27,6 +30,9 @@ GM_EVENTS = {
     "END_COMBAT",
     "APPLY_CONDITION",
     "REMOVE_CONDITION",
+    "GM_START_TRAVEL",
+    "GM_ADVANCE_TRAVEL_WEEK",
+    "GM_END_TRAVEL",
 }
 
 
@@ -241,6 +247,8 @@ class GameLogic:
                 "END_TURN",
                 "END_COMBAT",
                 "GM_CONNECT",
+                "GM_START_TRAVEL",
+                "GM_END_TRAVEL",
             ]:
                 return
 
@@ -283,6 +291,14 @@ class GameLogic:
                     await PlayerService.change_stance(state, payload)
                 case "UPDATE_BURDEN":
                     await PlayerService.update_burden(state, payload)
+                case "GM_START_TRAVEL":
+                    await TravelService.start(state)
+                case "GM_ADVANCE_TRAVEL_WEEK":
+                    await TravelService.advance_week(state, payload)
+                case "GM_END_TRAVEL":
+                    await TravelService.end(state)
+                case "SET_TRAVEL_POSITION":
+                    await TravelService.set_position(state, payload)
                 case "END_TURN":
                     await PlayerService.next_turn(state)
                 case "RESOLVE_ACTION":
@@ -312,6 +328,11 @@ class GameLogic:
                     "GM_ADVANCE_PHASE",
                     # Muda máximos, deslocamento e ações: todos recebem o estado.
                     "UPDATE_BURDEN",
+                    # A viagem vive no estado da sessão: todos recebem a mudança.
+                    "GM_START_TRAVEL",
+                    "GM_ADVANCE_TRAVEL_WEEK",
+                    "GM_END_TRAVEL",
+                    "SET_TRAVEL_POSITION",
                 ]
                 # Iniciativa nova muda a ordem da fila: todos recebem o estado.
                 reordered = (
