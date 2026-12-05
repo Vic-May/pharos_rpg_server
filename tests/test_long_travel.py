@@ -260,3 +260,9 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=-1)
         self.assertEqual((await self.state()).travel.pool, {})
+
+    async def test_refused_deposit_is_given_back(self):
+        await self.send("GM_END_TRAVEL", None, self.gm)
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=4, water=2)
+        payout = (await self.state()).travelMail["ana"][-1]
+        self.assertEqual((payout.kind, payout.payoutRations, payout.payoutWater), ("payout", 4, 2))
