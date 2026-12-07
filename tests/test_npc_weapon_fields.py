@@ -1,4 +1,4 @@
-"""A arma do NPC guarda o tipo e a Recarga escolhidos no app."""
+"""A arma do NPC guarda a Recarga marcada no app."""
 
 import json
 import unittest
@@ -8,20 +8,16 @@ from tests.test_combat_regressions import actor, session
 
 
 class NpcWeaponFields(unittest.TestCase):
-    def test_kind_and_reload_survive_the_session_round_trip(self):
+    def test_reload_survives_the_session_round_trip(self):
         npc = actor("besteiro", weapons={
-            "ranged": {"name": "Arma do Capitão", "damage": "1d10", "attribute": "Destreza",
-                       "attackBonus": 0, "range": "24m", "kind": "musket", "reload": True},
+            "ranged": {"name": "Trovão de Ferro", "damage": "1d10", "attribute": "Destreza",
+                       "attackBonus": 0, "range": "24m", "reload": True},
         })
         state = CombatSession.model_validate_json(session(npc).model_dump_json())
-        ranged = state.combatants["besteiro"].weapons["ranged"]
-        self.assertEqual((ranged.kind, ranged.reload), ("musket", True))
+        self.assertIs(state.combatants["besteiro"].weapons["ranged"].reload, True)
 
     def test_old_weapons_still_load(self):
         weapon = CombatWeaponData(name="Adaga", damage="1d4", attribute="Destreza", attackBonus=0, range="1,5m")
-        self.assertEqual((weapon.kind, weapon.reload), (None, None))
+        self.assertIsNone(weapon.reload)
+        self.assertIn('"reload":null', weapon.model_dump_json())
         self.assertNotIn("error", json.loads(weapon.model_dump_json()))
-
-    def test_kind_is_bounded(self):
-        with self.assertRaises(ValueError):
-            CombatWeaponData(name="x", damage="1d4", attribute="Força", attackBonus=0, range="1m", kind="k" * 40)
