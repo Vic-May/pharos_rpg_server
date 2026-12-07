@@ -199,6 +199,10 @@ class CampaignLiveRedisTests(unittest.TestCase):
                     {"type": "AUTH_CAMPAIGN", "payload": {"token": player}}
                 )
                 self.assertEqual(player_socket.receive_json()["type"], "AUTH_OK")
+                # Commit 20641172: autenticação em sala já ativa envia STATE_SNAPSHOT inicial.
+                self.assertEqual(
+                    player_socket.receive_json()["type"], "STATE_SNAPSHOT"
+                )
                 player_socket.send_json(
                     {
                         "type": "JOIN_SESSION",
@@ -243,6 +247,9 @@ class CampaignLiveRedisTests(unittest.TestCase):
         with self.client.websocket_connect(f"/ws/{room}") as reconnected:
             reconnected.send_json({"type": "AUTH_CAMPAIGN", "payload": {"token": gm}})
             self.assertEqual(reconnected.receive_json()["type"], "AUTH_OK")
+            snapshot = reconnected.receive_json()
+            self.assertEqual(snapshot["type"], "STATE_SNAPSHOT")
+            self.assertIn("hero", snapshot["combatants"])
             reconnected.send_json({"type": "GM_CONNECT", "payload": {}})
             self.assertIn("hero", reconnected.receive_json()["combatants"])
 
