@@ -114,6 +114,11 @@ class CombatWeaponData(BaseModel):
     range: str
     damageBonus: int = 0
     damageIncludesAttribute: Optional[bool] = None
+    # Tipo da arma na Tabela de Armas (ex.: "crossbow", "pistol"); o app usa
+    # para o ícone e a propriedade Recarga.
+    kind: str | None = Field(default=None, max_length=32)
+    # Recarga marcada à mão; None = deduzida do tipo ou do nome.
+    reload: bool | None = None
 
 
 class NpcPhase(BaseModel):
