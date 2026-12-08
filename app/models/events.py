@@ -1,23 +1,11 @@
-from typing import Any, List, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-ActionCostType = Literal["standard", "bonus", "reaction", "legendary", "free", "none"]
+# Uma lista só de condições: a do modelo da sessão.
+from app.models.domain import ConditionName
 
-ConditionName = Literal[
-    "Cego",
-    "Surdo",
-    "Prostrado",
-    "Confuso",
-    "Amedrontado",
-    "Intimidado",
-    "Incapacitado",
-    "Paralisado",
-    "Envenenado",
-    "Agarrado",
-    "Lento",
-    "Atordoado",
-]
+ActionCostType = Literal["standard", "bonus", "reaction", "legendary", "free", "none"]
 
 
 class RemoveCombatantPayload(BaseModel):
@@ -40,7 +28,7 @@ class ConditionPayload(BaseModel):
 
     targetId: str
     conditionName: ConditionName
-    durationTurns: Optional[int] = None  # None = permanente
+    durationTurns: int | None = None  # None = permanente
     description: str
 
 
@@ -49,7 +37,7 @@ class ApplyConditionPayload(BaseModel):
 
     combatantId: str
     conditionName: ConditionName
-    durationTurns: Optional[int] = None
+    durationTurns: int | None = None
     description: str
 
 
@@ -62,10 +50,10 @@ class RemoveConditionPayload(BaseModel):
 
 class ResolveActionPayload(BaseModel):
     attackerId: str
-    targetId: Optional[str] = None
+    targetId: str | None = None
 
     # Multi-target: lista opcional de alvos individuais
-    targets: Optional[List[ActionTarget]] = None
+    targets: list[ActionTarget] | None = None
 
     actionName: str
 
@@ -79,7 +67,7 @@ class ResolveActionPayload(BaseModel):
     healingAmount: int = 0
 
     # CONDIÇÕES a aplicar nos alvos
-    appliedConditions: Optional[List[ConditionPayload]] = None
+    appliedConditions: list[ConditionPayload] | None = None
 
 
 # --- SISTEMA DE SALVAGUARDA (SAVING THROWS) ---
@@ -87,19 +75,19 @@ class ResolveActionPayload(BaseModel):
 
 class RequestSavingThrowPayload(BaseModel):
     attackerId: str
-    attackerName: Optional[str] = None
+    attackerName: str | None = None
     actionName: str = "Ataque em Área"
-    attribute: Optional[str] = None
-    saveAttribute: Optional[str] = None
+    attribute: str | None = None
+    saveAttribute: str | None = None
     saveDC: int
     baseDamage: int = 0
     halfOnSave: bool = True
-    targetIds: List[str]
+    targetIds: list[str]
     costType: ActionCostType = "none"
     focusCost: int = 0
     legendaryCost: int = 1
-    requestId: Optional[str] = None
-    attackId: Optional[str] = None
+    requestId: str | None = None
+    attackId: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -118,23 +106,23 @@ class RequestSavingThrowPayload(BaseModel):
 
 
 class SubmitSavingThrowPayload(BaseModel):
-    combatantId: Optional[str] = None
-    targetId: Optional[str] = None
-    combatantName: Optional[str] = None
-    targetName: Optional[str] = None
-    rollValue: Optional[int] = None
-    roll: Optional[int] = None
-    requestId: Optional[str] = None
-    attackId: Optional[str] = None
-    attribute: Optional[str] = None
-    saveAttribute: Optional[str] = None
-    saveDC: Optional[int] = None
-    baseDamage: Optional[int] = 0
-    halfOnSave: Optional[bool] = True
-    applyDamage: Optional[bool] = False
-    passed: Optional[bool] = None
-    damageAmount: Optional[int] = None
-    total: Optional[int] = None
+    combatantId: str | None = None
+    targetId: str | None = None
+    combatantName: str | None = None
+    targetName: str | None = None
+    rollValue: int | None = None
+    roll: int | None = None
+    requestId: str | None = None
+    attackId: str | None = None
+    attribute: str | None = None
+    saveAttribute: str | None = None
+    saveDC: int | None = None
+    baseDamage: int | None = 0
+    halfOnSave: bool | None = True
+    applyDamage: bool | None = False
+    passed: bool | None = None
+    damageAmount: int | None = None
+    total: int | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -185,4 +173,4 @@ class UpdateBurdenPayload(BaseModel):
     encumbrance: Literal["light", "heavy", "overloaded"]
     hp: StatsPairPayload
     focus: StatsPairPayload
-    speed: Optional[str] = None
+    speed: str | None = None

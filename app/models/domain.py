@@ -70,7 +70,9 @@ class Stance(BaseModel):
 ConditionName = Literal[
     "Cego", "Surdo", "Prostrado", "Confuso", "Amedrontado",
     "Intimidado", "Incapacitado", "Paralisado", "Envenenado",
-    "Agarrado", "Lento", "Atordoado"
+    "Agarrado", "Lento", "Atordoado",
+    # Livro de Regras: Condições e Especializações (Vanguarda).
+    "Imobilizado", "Distraído", "Brecha",
 ]
 
 
