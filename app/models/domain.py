@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -40,19 +40,19 @@ class Skill(BaseModel):
     description: str
     level: int
 
-    usesWeaponDamage: Optional[bool] = False
-    weaponType: Optional[str] = None
-    bonusDamage: Optional[str] = None
-    damageType: Optional[str] = None
+    usesWeaponDamage: bool | None = False
+    weaponType: str | None = None
+    bonusDamage: str | None = None
+    damageType: str | None = None
 
-    isHealing: Optional[bool] = False
-    healFormula: Optional[str] = None
-    isBuff: Optional[bool] = False
-    buffEffect: Optional[str] = None
-    legendaryCost: Optional[int] = 1
+    isHealing: bool | None = False
+    healFormula: str | None = None
+    isBuff: bool | None = False
+    buffEffect: str | None = None
+    legendaryCost: int | None = 1
 
     # Se quiser tipar o dicionário do saveRequest:
-    saveRequest: Optional[Dict[str, Any]] = None
+    saveRequest: dict[str, Any] | None = None
 
 
 class Stance(BaseModel):
@@ -61,9 +61,9 @@ class Stance(BaseModel):
     benefit: str
     restriction: str
     maneuver: str
-    recovery: Optional[str] = None
-    acBonus: Optional[int] = 0
-    acAttribute: Optional[AttributeName] = None
+    recovery: str | None = None
+    acBonus: int | None = 0
+    acAttribute: AttributeName | None = None
 
 
 # --- SISTEMA DE CONDIÇÕES ---
@@ -78,7 +78,7 @@ class ActiveCondition(BaseModel):
     id: str  # ID único da aplicação da condição
     name: ConditionName
     appliedAtTurn: int  # Turno em que foi aplicada
-    durationTurns: Optional[int] = None  # None = permanente até remoção manual
+    durationTurns: int | None = None  # None = permanente até remoção manual
     sourceId: str  # Quem aplicou
     description: str  # Efeito mecânico
 
@@ -93,11 +93,11 @@ class Spell(BaseModel):
     cost: int = 0
 
     isAttack: bool = False
-    damageFormula: Optional[str] = None  # Ex: "1d10"
+    damageFormula: str | None = None  # Ex: "1d10"
     actionType: str = "standard"
 
     isHealing: bool = False
-    healFormula: Optional[str] = None
+    healFormula: str | None = None
     requiredRace: str | None = None
 
 
@@ -113,17 +113,19 @@ class CombatWeaponData(BaseModel):
     attackBonus: int
     range: str
     damageBonus: int = 0
-    damageIncludesAttribute: Optional[bool] = None
+    damageIncludesAttribute: bool | None = None
+    # Propriedade Recarga marcada à mão pelo Mestre; None = o app deduz pelo nome.
+    reload: bool | None = None
 
 
 class NpcPhase(BaseModel):
-    name: Optional[str] = None
-    image: Optional[str] = None
-    maxHp: Optional[int] = Field(default=None, gt=0)
-    armorClass: Optional[int] = Field(default=None, ge=0)
-    stances: Optional[List[Stance]] = None
-    skills: Optional[List[Skill]] = None
-    weapons: Optional[Dict[str, CombatWeaponData]] = None
+    name: str | None = None
+    image: str | None = None
+    maxHp: int | None = Field(default=None, gt=0)
+    armorClass: int | None = Field(default=None, ge=0)
+    stances: list[Stance] | None = None
+    skills: list[Skill] | None = None
+    weapons: dict[str, CombatWeaponData] | None = None
 
 
 class CombatFeat(BaseModel):
@@ -131,54 +133,54 @@ class CombatFeat(BaseModel):
     name: str
     category: str
     benefit: str
-    objective: Optional[str] = None
-    prerequisite: Optional[str] = None
-    slotLevel: Optional[int] = None
-    attributeChoices: Optional[List[AttributeName]] = None
-    manualBenefits: Optional[bool] = None
+    objective: str | None = None
+    prerequisite: str | None = None
+    slotLevel: int | None = None
+    attributeChoices: list[AttributeName] | None = None
+    manualBenefits: bool | None = None
 
 
 class Combatant(BaseModel):
     model_config = {"extra": "ignore"}
 
     id: str
-    sheetId: Optional[str] = None
+    sheetId: str | None = None
     name: str
-    baseName: Optional[str] = None
-    image: Optional[str] = None
-    compendiumSlug: Optional[str] = None
-    feats: List[CombatFeat] = Field(default_factory=list)
-    factionFeat: Optional[CombatFeat] = None
-    specialFeat: Optional[CombatFeat] = None
+    baseName: str | None = None
+    image: str | None = None
+    compendiumSlug: str | None = None
+    feats: list[CombatFeat] = Field(default_factory=list)
+    factionFeat: CombatFeat | None = None
+    specialFeat: CombatFeat | None = None
     specialization: dict[str, Any] | None = None
 
     initiative: int
     hp: StatsPair
     focus: StatsPair
     type: Literal["player", "npc", "pet"]
-    ownerId: Optional[str] = None  # ID do player dono (para pets)
+    ownerId: str | None = None  # ID do player dono (para pets)
 
     armorClass: int
-    baseArmorClass: Optional[int] = None
-    speed: Optional[str] = None
+    baseArmorClass: int | None = None
+    speed: str | None = None
 
-    attributes: Dict[str, Attribute] = {}
+    attributes: dict[str, Attribute] = {}
 
-    equipment: Optional[str] = None
-    actions: Optional[str] = None
+    equipment: str | None = None
+    actions: str | None = None
 
-    weapons: Optional[dict[str, CombatWeaponData]] = None
+    weapons: dict[str, CombatWeaponData] | None = None
 
-    stances: List[Stance] = []
-    skills: List[Skill] = []
-    spells: List[Spell] = []
+    stances: list[Stance] = []
+    skills: list[Skill] = []
+    spells: list[Spell] = []
 
-    activeStanceId: Optional[str] = None
-    phases: List[NpcPhase] = Field(default_factory=list)
+    activeStanceId: str | None = None
+    phases: list[NpcPhase] = Field(default_factory=list)
     currentPhaseIndex: int = Field(default=0, ge=0)
 
     # Condições ativas (ex: Cego, Prostrado, Confuso)
-    conditions: List[ActiveCondition] = []
+    conditions: list[ActiveCondition] = []
 
     turnActions: TurnActions
     deathSaves: DeathSaves = DeathSaves()
@@ -194,10 +196,10 @@ class CombatSession(BaseModel):
     session_id: str
     turn_index: int = 0
     # A ordem dos IDs define a iniciativa
-    turn_order: List[str]
+    turn_order: list[str]
     # Mapa de ID -> Combatant
-    combatants: Dict[str, Combatant]
-    logs: List[str] = []
-    last_event: Optional[dict] = None
-    gmClientId: Optional[str] = None
-    combatantOwners: Dict[str, str] = Field(default_factory=dict)
+    combatants: dict[str, Combatant]
+    logs: list[str] = []
+    last_event: dict | None = None
+    gmClientId: str | None = None
+    combatantOwners: dict[str, str] = Field(default_factory=dict)
