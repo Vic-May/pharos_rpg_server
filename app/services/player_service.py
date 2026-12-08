@@ -786,9 +786,10 @@ class PlayerService:
                 leg_cost = max(1, data.legendaryCost or 1)
                 if attacker.legendaryActionsRemaining < leg_cost:
                     return
-            elif data.costType in ("standard", "bonus", "reaction"):
-                if not getattr(attacker.turnActions, data.costType, True):
-                    return
+            elif data.costType in ("standard", "bonus", "reaction") and not getattr(
+                attacker.turnActions, data.costType, True
+            ):
+                return
             if data.costType != "none" and data.focusCost > attacker.focus.current:
                 state.logs.append(
                     f"{attacker.name} sem foco para {data.actionName}."
