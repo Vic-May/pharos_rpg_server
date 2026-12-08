@@ -5,6 +5,7 @@ from app.core.utils import static_method_log
 from app.models.domain import ActiveCondition, Combatant, CombatSession
 from app.models.events import (
     ApplyConditionPayload,
+    ConditionSavePayload,
     RemoveConditionPayload,
     RequestSavingThrowPayload,
     ResolveActionPayload,
@@ -76,7 +77,8 @@ class PlayerService:
         """Adiciona ou sincroniza um jogador na sessão. Se tiver pet, adiciona também."""
         combatant_data = payload.get("combatant")
         if not isinstance(combatant_data, dict):
-            raise ValueError("combatant deve ser um dicionário")
+            # ValueError: o websocket devolve a mensagem ao cliente.
+            raise ValueError("combatant deve ser um dicionário")  # noqa: TRY004
 
         new_combatant = Combatant(**combatant_data)
 
@@ -643,20 +645,30 @@ class PlayerService:
         if any(c.name == data.conditionName for c in combatant.conditions):
             return
 
+        source = data.sourceId if data.sourceId in state.combatants else "gm"
         condition = ActiveCondition(
             id=str(uuid.uuid4()),
             name=data.conditionName,
             appliedAtTurn=state.turn_index,
             durationTurns=data.durationTurns,
-            sourceId="gm",
+            sourceId=source,
             description=data.description,
+            saveAttribute=data.saveAttribute if data.saveDC else None,
+            saveDC=data.saveDC if data.saveAttribute else None,
         )
         combatant.conditions.append(condition)
 
         duration_text = (
             f" por {data.durationTurns} turnos" if data.durationTurns else ""
         )
-        log_msg = f"🎯 {combatant.name} recebeu a condição {data.conditionName}{duration_text}."
+        save_text = (
+            f" (salvaguarda de {condition.saveAttribute} CD {condition.saveDC} no fim do turno)"
+            if condition.saveDC
+            else ""
+        )
+        log_msg = (
+            f"🎯 {combatant.name} recebeu a condição {data.conditionName}{duration_text}{save_text}."
+        )
         state.logs.append(log_msg)
 
         from app.managers.connection import manager
@@ -668,6 +680,44 @@ class PlayerService:
                 "combatantId": data.combatantId,
                 "conditions": [c.model_dump() for c in combatant.conditions],
                 "applied": condition.model_dump(),
+                "log": log_msg,
+            },
+        )
+
+    @staticmethod
+    @static_method_log
+    async def condition_save(state: CombatSession, payload: dict):
+        """Salvaguarda no fim do turno: passou, a condição sai."""
+        data = ConditionSavePayload(**payload)
+        combatant = state.combatants.get(data.combatantId)
+        condition = next(
+            (c for c in combatant.conditions if c.id == data.conditionId), None
+        ) if combatant else None
+        if condition is None or condition.saveDC is None:
+            return
+        passed = not data.autoFail and data.total >= condition.saveDC
+        result = "falha automática" if data.autoFail else str(data.total)
+        if passed:
+            combatant.conditions = [c for c in combatant.conditions if c.id != condition.id]
+            log_msg = (
+                f"🎲 {combatant.name} passou na salvaguarda de {condition.saveAttribute} "
+                f"({result} contra CD {condition.saveDC}) e não está mais {condition.name}."
+            )
+        else:
+            log_msg = (
+                f"🎲 {combatant.name} falhou na salvaguarda de {condition.saveAttribute} "
+                f"({result} contra CD {condition.saveDC}) e continua {condition.name}."
+            )
+        state.logs.append(log_msg)
+
+        from app.managers.connection import manager
+
+        await manager.broadcast_event(
+            state.session_id,
+            "CONDITION_UPDATE",
+            {
+                "combatantId": data.combatantId,
+                "conditions": [c.model_dump() for c in combatant.conditions],
                 "log": log_msg,
             },
         )

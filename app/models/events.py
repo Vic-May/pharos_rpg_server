@@ -3,7 +3,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 # Uma lista só de condições: a do modelo da sessão.
-from app.models.domain import ConditionName
+from app.models.domain import AttributeName, ConditionName
 
 ActionCostType = Literal["standard", "bonus", "reaction", "legendary", "free", "none"]
 
@@ -39,6 +39,21 @@ class ApplyConditionPayload(BaseModel):
     conditionName: ConditionName
     durationTurns: int | None = None
     description: str
+    # Quem causou a condição (ex.: a Brecha vale para os aliados dele).
+    sourceId: str | None = Field(default=None, max_length=128)
+    # Salvaguarda para sair da condição no fim do próprio turno.
+    saveAttribute: AttributeName | None = None
+    saveDC: int | None = Field(default=None, ge=1, le=40)
+
+
+class ConditionSavePayload(BaseModel):
+    """Salvaguarda no fim do turno para sair de uma condição."""
+
+    combatantId: str
+    conditionId: str
+    total: int = Field(ge=-20, le=80)
+    # Falha automática (ex.: Atordoado em salvaguarda de Força ou Destreza).
+    autoFail: bool = False
 
 
 class RemoveConditionPayload(BaseModel):
