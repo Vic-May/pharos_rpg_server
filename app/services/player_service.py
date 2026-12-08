@@ -695,7 +695,10 @@ class PlayerService:
         ) if combatant else None
         if condition is None or condition.saveDC is None:
             return
-        passed = not data.autoFail and data.total >= condition.saveDC
+        natural = data.roll
+        passed = not data.autoFail and (
+            natural == 20 or (natural != 1 and data.total >= condition.saveDC)
+        )
         result = "falha automática" if data.autoFail else str(data.total)
         if passed:
             combatant.conditions = [c for c in combatant.conditions if c.id != condition.id]

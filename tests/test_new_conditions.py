@@ -99,3 +99,14 @@ class ConditionSaves(unittest.IsolatedAsyncioTestCase):
         condition = (await self.conditions())[0]
         await self.send("CONDITION_SAVE", {"clientId": "p-1", "combatantId": "hero", "conditionId": condition.id, "total": 30}, self.hero)
         self.assertEqual(len(await self.conditions()), 1)
+
+    async def test_natural_twenty_passes_and_natural_one_fails(self):
+        condition = await self.apply()
+        await self.send("CONDITION_SAVE", {
+            "clientId": "p-1", "combatantId": "hero", "conditionId": condition.id, "total": 25, "roll": 1,
+        }, self.hero)
+        self.assertEqual(len(await self.conditions()), 1, "1 natural falha mesmo com total alto")
+        await self.send("CONDITION_SAVE", {
+            "clientId": "p-1", "combatantId": "hero", "conditionId": condition.id, "total": 8, "roll": 20,
+        }, self.hero)
+        self.assertEqual(await self.conditions(), [], "20 natural passa")

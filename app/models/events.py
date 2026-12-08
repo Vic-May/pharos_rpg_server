@@ -52,6 +52,8 @@ class ConditionSavePayload(BaseModel):
     combatantId: str
     conditionId: str
     total: int = Field(ge=-20, le=80)
+    # d20 natural: 20 sempre passa e 1 sempre falha, como no app.
+    roll: int | None = Field(default=None, ge=1, le=20)
     # Falha automática (ex.: Atordoado em salvaguarda de Força ou Destreza).
     autoFail: bool = False
 
