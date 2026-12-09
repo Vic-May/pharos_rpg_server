@@ -76,7 +76,7 @@ class PlayerService:
         """Adiciona ou sincroniza um jogador na sessão. Se tiver pet, adiciona também."""
         combatant_data = payload.get("combatant")
         if not isinstance(combatant_data, dict):
-            raise ValueError("combatant deve ser um dicionário")
+            raise TypeError("combatant deve ser um dicionário")
 
         new_combatant = Combatant(**combatant_data)
 
@@ -769,9 +769,10 @@ class PlayerService:
                 leg_cost = max(1, data.legendaryCost or 1)
                 if attacker.legendaryActionsRemaining < leg_cost:
                     return
-            elif data.costType in ("standard", "bonus", "reaction"):
-                if not getattr(attacker.turnActions, data.costType, True):
-                    return
+            elif data.costType in ("standard", "bonus", "reaction") and not getattr(
+                attacker.turnActions, data.costType, True
+            ):
+                return
             if data.costType != "none" and data.focusCost > attacker.focus.current:
                 state.logs.append(
                     f"{attacker.name} sem foco para {data.actionName}."

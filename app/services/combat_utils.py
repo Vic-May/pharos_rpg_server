@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any
 
 from app.models.domain import Combatant
 
@@ -11,7 +11,7 @@ RELEVANT_SAVE_ATTRIBUTES = [
 ]
 
 
-def calculate_save_dc(attacker: Combatant, attribute_name: Optional[str] = None) -> int:
+def calculate_save_dc(attacker: Combatant, attribute_name: str | None = None) -> int:
     """Calcula a Classe de Dificuldade (CD) para salvaguarda: 8 + Proficiência + Modificador."""
     level = getattr(attacker, "level", 1) or 1
     prof = max(2, (level - 1) // 4 + 2)
@@ -38,7 +38,7 @@ AUTO_FAIL_PHYS_CONDITIONS = {"Paralisado", "Atordoado"}
 
 def resolve_saving_throw(
     target: Combatant, attribute_name: str, save_dc: int, roll_result: int
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Avalia a salvaguarda considerando condições de falha automática e críticos."""
     modifier = get_target_save_modifier(target, attribute_name)
     total = roll_result + modifier

@@ -13,16 +13,16 @@ from app.services.engine import GameLogic
 
 
 def make_actor(identifier, **updates):
-    data = dict(
-        id=identifier,
-        name=identifier,
-        type="player",
-        initiative=10,
-        hp={"current": 30, "max": 30},
-        focus={"current": 10, "max": 10},
-        armorClass=15,
-        turnActions={"standard": True, "bonus": True, "reaction": True},
-        attributes={
+    data = {
+        "id": identifier,
+        "name": identifier,
+        "type": "player",
+        "initiative": 10,
+        "hp": {"current": 30, "max": 30},
+        "focus": {"current": 10, "max": 10},
+        "armorClass": 15,
+        "turnActions": {"standard": True, "bonus": True, "reaction": True},
+        "attributes": {
             "Destreza": {"name": "Destreza", "value": 16, "modifier": 3},
             "Inteligência": {"name": "Inteligência", "value": 18, "modifier": 4},
             "Constituição": {"name": "Constituição", "value": 14, "modifier": 2},
@@ -30,7 +30,7 @@ def make_actor(identifier, **updates):
             "Sabedoria": {"name": "Sabedoria", "value": 12, "modifier": 1},
             "Carisma": {"name": "Carisma", "value": 8, "modifier": -1},
         },
-    )
+    }
     data.update(updates)
     return Combatant(**data)
 
@@ -224,8 +224,10 @@ class TestAreaAttackSavingThrowsWS(unittest.IsolatedAsyncioTestCase):
             "role": "player",
             "client_id": "other-user",
         }
-        with patch("app.managers.connection.manager", mock_manager):
-            with self.assertRaises(ValueError):
+        with (
+            patch("app.managers.connection.manager", mock_manager),
+            self.assertRaises(ValueError),
+        ):
                 await engine.handle_message(
                     state.session_id,
                     {"type": "REQUEST_SAVING_THROW", "payload": payload},
