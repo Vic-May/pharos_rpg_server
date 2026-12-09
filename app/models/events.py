@@ -30,6 +30,9 @@ class ConditionPayload(BaseModel):
     conditionName: ConditionName
     durationTurns: int | None = None  # None = permanente
     description: str
+    # Salvaguarda para sair da condição no fim do turno (ex.: a mesma da habilidade).
+    saveAttribute: AttributeName | None = None
+    saveDC: int | None = Field(default=None, ge=1, le=40)
 
 
 class ApplyConditionPayload(BaseModel):

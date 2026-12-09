@@ -565,7 +565,8 @@ class PlayerService:
         logs = []
         for cp in data.appliedConditions:
             target = state.combatants.get(cp.targetId)
-            if not target:
+            # A mesma condição não se acumula (como no APPLY_CONDITION).
+            if not target or any(c.name == cp.conditionName for c in target.conditions):
                 continue
 
             condition = ActiveCondition(
@@ -575,6 +576,8 @@ class PlayerService:
                 durationTurns=cp.durationTurns,
                 sourceId=attacker.id,
                 description=cp.description,
+                saveAttribute=cp.saveAttribute if cp.saveDC else None,
+                saveDC=cp.saveDC if cp.saveAttribute else None,
             )
             target.conditions.append(condition)
 

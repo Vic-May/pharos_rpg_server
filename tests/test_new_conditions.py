@@ -110,3 +110,52 @@ class ConditionSaves(unittest.IsolatedAsyncioTestCase):
             "clientId": "p-1", "combatantId": "hero", "conditionId": condition.id, "total": 8, "roll": 20,
         }, self.hero)
         self.assertEqual(await self.conditions(), [], "20 natural passa")
+
+
+class ConditionsFromAbilities(unittest.IsolatedAsyncioTestCase):
+    """Habilidades e magias aplicam condições pelo RESOLVE_ACTION."""
+
+    async def asyncSetUp(self):
+        from app.services.engine import GameLogic
+        from tests.test_combat_regressions import MemoryManager, actor, session
+
+        self.manager = MemoryManager(session(
+            actor("mago", type="player", turnActions={"standard": True, "bonus": True, "reaction": True}),
+            actor("goblin"), actor("orc"),
+        ))
+        self.engine = GameLogic(self.manager)
+        self.gm = {"client_id": None, "role": None, "player_id": None}
+        await self.send({"type": "GM_CONNECT", "payload": {"clientId": "gm-1"}})
+
+    async def send(self, message):
+        with patch("app.managers.connection.manager", self.manager):
+            await self.engine.handle_message("room", message, self.gm)
+
+    async def cast(self, *targets):
+        await self.send({"type": "RESOLVE_ACTION", "payload": {
+            "clientId": "gm-1", "attackerId": "mago", "actionName": "Clarão", "costType": "standard",
+            "targets": [{"targetId": t, "damageAmount": 0} for t in targets],
+            "appliedConditions": [
+                {"targetId": t, "conditionName": "Cego", "durationTurns": 1, "description": "",
+                 "saveAttribute": "Constituição", "saveDC": 14}
+                for t in targets
+            ],
+        }})
+
+    async def test_failed_targets_get_the_condition_with_source_and_save(self):
+        await self.cast("goblin")
+        state = await self.manager.get_state("room")
+        blind = state.combatants["goblin"].conditions[0]
+        self.assertEqual(
+            (blind.name, blind.sourceId, blind.saveAttribute, blind.saveDC, blind.durationTurns),
+            ("Cego", "mago", "Constituição", 14, 1),
+        )
+        self.assertEqual(state.combatants["orc"].conditions, [])
+
+    async def test_the_same_condition_does_not_stack(self):
+        await self.cast("goblin")
+        state = await self.manager.get_state("room")
+        state.combatants["mago"].turnActions.standard = True
+        self.manager.raw = state.model_dump_json()
+        await self.cast("goblin")
+        self.assertEqual(len((await self.manager.get_state("room")).combatants["goblin"].conditions), 1)
