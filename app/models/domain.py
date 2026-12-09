@@ -151,6 +151,8 @@ class Combatant(BaseModel):
 
     id: str
     sheetId: str | None = None
+    # Nível do personagem (jogadores): entra na CD de habilidades e magias.
+    level: int | None = None
     name: str
     baseName: str | None = None
     image: str | None = None

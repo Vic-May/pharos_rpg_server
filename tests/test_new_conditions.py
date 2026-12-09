@@ -159,3 +159,10 @@ class ConditionsFromAbilities(unittest.IsolatedAsyncioTestCase):
         self.manager.raw = state.model_dump_json()
         await self.cast("goblin")
         self.assertEqual(len((await self.manager.get_state("room")).combatants["goblin"].conditions), 1)
+
+    async def test_player_level_survives_the_snapshot(self):
+        # O nível entra na CD de habilidades e magias calculada no app.
+        state = await self.manager.get_state("room")
+        state.combatants["mago"].level = 4
+        self.manager.raw = state.model_dump_json()
+        self.assertEqual((await self.manager.get_state("room")).combatants["mago"].level, 4)
