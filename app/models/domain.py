@@ -70,7 +70,7 @@ class Stance(BaseModel):
 ConditionName = Literal[
     "Cego", "Surdo", "Prostrado", "Confuso", "Amedrontado",
     "Intimidado", "Incapacitado", "Paralisado", "Envenenado",
-    "Agarrado", "Lento", "Atordoado"
+    "Agarrado", "Imobilizado", "Lento", "Atordoado"
 ]
 
 
@@ -95,6 +95,9 @@ class Spell(BaseModel):
     isAttack: bool = False
     isAreaAttack: bool = False
     saveAttribute: AttributeName | None = None
+    saveEffect: str | None = None
+    conditionOnFail: ConditionName | None = None
+    durationTurns: int | None = None
     halfOnSave: bool | None = None
     damageFormula: str | None = None  # Ex: "1d10"
     actionType: str = "standard"
