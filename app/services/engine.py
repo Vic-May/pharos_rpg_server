@@ -294,8 +294,15 @@ class GameLogic:
                     # Muda máximos, deslocamento e ações: todos recebem o estado.
                     "UPDATE_BURDEN",
                 ]
-                if event_type in structural_events or previous_combatants != set(
-                    state.combatants
+                # Iniciativa nova muda a ordem da fila: todos recebem o estado.
+                reordered = (
+                    event_type == "GM_UPDATE_COMBATANT"
+                    and payload.get("field") == "initiative"
+                )
+                if (
+                    event_type in structural_events
+                    or reordered
+                    or previous_combatants != set(state.combatants)
                 ):
                     # broadcast_state já faz set + publish
                     await self.manager.broadcast_state(session_id, state)
