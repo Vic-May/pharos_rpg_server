@@ -95,7 +95,7 @@ class GMService:
                     combatant.deathSaves.successes = 0
                     combatant.deathSaves.failures = 0
                 combatant.hp.current = value
-            else:  # field == "current_focus"
+            else:  # field == "current_focus" (o engine já recusou outros campos)
                 diff = combatant.focus.current - value
                 action_text = "recuperou" if diff < 0 else "gastou"
                 log_msg = f"Mestre {action_text} foco de {combatant.name}: {abs(diff)}."
