@@ -41,10 +41,22 @@ class GMService:
         new_npc = Combatant(**payload)
         state.combatants[new_npc.id] = new_npc
         state.turn_order.append(new_npc.id)
+        GMService.sort_turn_order(state)
+        state.logs.append(f"(GM) Adicionou: {new_npc.name}")
+
+    @staticmethod
+    def sort_turn_order(state: CombatSession):
+        """Ordena por iniciativa (maior primeiro) sem mudar de quem é o turno."""
+        active = (
+            state.turn_order[state.turn_index]
+            if 0 <= state.turn_index < len(state.turn_order)
+            else None
+        )
         state.turn_order.sort(
             key=lambda x: state.combatants[x].initiative, reverse=True
         )
-        state.logs.append(f"(GM) Adicionou: {new_npc.name}")
+        if active in state.turn_order:
+            state.turn_index = state.turn_order.index(active)
 
     @staticmethod
     @static_method_log
@@ -61,6 +73,15 @@ class GMService:
 
         combatant = state.combatants.get(target_id)
 
+        if combatant and field == "initiative":
+            # Nova iniciativa: reordena a fila; o engine envia o estado a todos.
+            combatant.initiative = int(value)
+            GMService.sort_turn_order(state)
+            state.logs.append(
+                f"Mestre mudou a iniciativa de {combatant.name} para {combatant.initiative}."
+            )
+            return
+
         if combatant:
             from app.managers.connection import manager
 
@@ -74,7 +95,7 @@ class GMService:
                     combatant.deathSaves.successes = 0
                     combatant.deathSaves.failures = 0
                 combatant.hp.current = value
-            else:  # field == "current_focus"
+            else:  # field == "current_focus" (o engine já recusou outros campos)
                 diff = combatant.focus.current - value
                 action_text = "recuperou" if diff < 0 else "gastou"
                 log_msg = f"Mestre {action_text} foco de {combatant.name}: {abs(diff)}."

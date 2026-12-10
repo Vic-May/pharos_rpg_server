@@ -180,6 +180,17 @@ class StatsPairPayload(BaseModel):
     max: int = Field(ge=0)
 
 
+class GMUpdateCombatantPayload(BaseModel):
+    """Mestre muda vida, foco ou iniciativa de um combatente.
+
+    Qualquer outro campo é recusado: antes, tudo que não era vida virava foco.
+    """
+
+    combatantId: str
+    field: Literal["hp_current", "current_focus", "initiative"]
+    value: int
+
+
 class UpdateBurdenPayload(BaseModel):
     """Exaustão e carga da ficha mudaram durante o combate."""
 
