@@ -2,23 +2,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-ActionCostType = Literal["standard", "bonus", "reaction", "legendary", "free", "none"]
+# Uma lista só de condições: a do modelo da sessão.
+from app.models.domain import AttributeName, ConditionName
 
-ConditionName = Literal[
-    "Cego",
-    "Surdo",
-    "Prostrado",
-    "Confuso",
-    "Amedrontado",
-    "Intimidado",
-    "Incapacitado",
-    "Paralisado",
-    "Envenenado",
-    "Agarrado",
-    "Imobilizado",
-    "Lento",
-    "Atordoado",
-]
+ActionCostType = Literal["standard", "bonus", "reaction", "legendary", "free", "none"]
 
 
 class RemoveCombatantPayload(BaseModel):
@@ -52,6 +39,20 @@ class ApplyConditionPayload(BaseModel):
     conditionName: ConditionName
     durationTurns: int | None = None
     description: str
+    # Quem causou a condição (ex.: a Brecha vale para os aliados dele).
+    sourceId: str | None = Field(default=None, max_length=128)
+    # Salvaguarda para sair da condição no fim do próprio turno.
+    saveAttribute: AttributeName | None = None
+    saveDC: int | None = Field(default=None, ge=1, le=40)
+
+
+class ConditionSavePayload(BaseModel):
+    """Salvaguarda no fim do turno para sair de uma condição."""
+
+    combatantId: str
+    conditionId: str
+    # Sem d20 só quando as condições da sessão determinam falha automática.
+    roll: int | None = Field(default=None, ge=1, le=20)
 
 
 class RemoveConditionPayload(BaseModel):

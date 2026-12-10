@@ -5,6 +5,7 @@ from app.core.utils import static_method_log
 from app.models.domain import ActiveCondition, Combatant, CombatSession
 from app.models.events import (
     ApplyConditionPayload,
+    ConditionSavePayload,
     RemoveConditionPayload,
     RequestSavingThrowPayload,
     ResolveActionPayload,
@@ -360,6 +361,7 @@ class PlayerService:
         expired_conditions = []
         remaining_conditions = []
         for cond in next_actor.conditions:
+            cond.saveAttempted = False
             if cond.durationTurns is not None:
                 cond.durationTurns -= 1
                 if cond.durationTurns <= 0:
@@ -711,20 +713,30 @@ class PlayerService:
         if any(c.name == data.conditionName for c in combatant.conditions):
             return
 
+        source = data.sourceId if data.sourceId in state.combatants else "gm"
         condition = ActiveCondition(
             id=str(uuid.uuid4()),
             name=data.conditionName,
             appliedAtTurn=state.turn_index,
             durationTurns=data.durationTurns,
-            sourceId="gm",
+            sourceId=source,
             description=data.description,
+            saveAttribute=data.saveAttribute if data.saveDC else None,
+            saveDC=data.saveDC if data.saveAttribute else None,
         )
         combatant.conditions.append(condition)
 
         duration_text = (
             f" por {data.durationTurns} turnos" if data.durationTurns else ""
         )
-        log_msg = f"🎯 {combatant.name} recebeu a condição {data.conditionName}{duration_text}."
+        save_text = (
+            f" (salvaguarda de {condition.saveAttribute} CD {condition.saveDC} no fim do turno)"
+            if condition.saveDC
+            else ""
+        )
+        log_msg = (
+            f"🎯 {combatant.name} recebeu a condição {data.conditionName}{duration_text}{save_text}."
+        )
         state.logs.append(log_msg)
 
         from app.managers.connection import manager
@@ -736,6 +748,55 @@ class PlayerService:
                 "combatantId": data.combatantId,
                 "conditions": [c.model_dump() for c in combatant.conditions],
                 "applied": condition.model_dump(),
+                "log": log_msg,
+            },
+        )
+
+    @staticmethod
+    @static_method_log
+    async def condition_save(state: CombatSession, payload: dict):
+        """Salvaguarda no fim do turno: passou, a condição sai."""
+        data = ConditionSavePayload(**payload)
+        if not 0 <= state.turn_index < len(state.turn_order) or (
+            state.turn_order[state.turn_index] != data.combatantId
+        ):
+            raise ValueError("A salvaguarda da condição requer o turno ativo do combatente.")
+        combatant = state.combatants.get(data.combatantId)
+        if combatant is None:
+            return
+        condition = next(
+            (c for c in combatant.conditions if c.id == data.conditionId), None
+        )
+        if not condition or condition.saveDC is None or condition.saveAttribute is None or condition.saveAttempted:
+            return
+        save = resolve_saving_throw(
+            combatant, condition.saveAttribute, condition.saveDC, data.roll or 1,
+        )
+        if data.roll is None and not save["auto_failed"]:
+            raise ValueError("Informe o d20 da salvaguarda (1 a 20).")
+        result = "falha automática" if save["auto_failed"] else str(save["total"])
+        if save["passed"]:
+            combatant.conditions = [c for c in combatant.conditions if c.id != condition.id]
+            log_msg = (
+                f"🎲 {combatant.name} passou na salvaguarda de {condition.saveAttribute} "
+                f"({result} contra CD {condition.saveDC}) e não está mais {condition.name}."
+            )
+        else:
+            condition.saveAttempted = True
+            log_msg = (
+                f"🎲 {combatant.name} falhou na salvaguarda de {condition.saveAttribute} "
+                f"({result} contra CD {condition.saveDC}) e continua {condition.name}."
+            )
+        state.logs.append(log_msg)
+
+        from app.managers.connection import manager
+
+        await manager.broadcast_event(
+            state.session_id,
+            "CONDITION_UPDATE",
+            {
+                "combatantId": data.combatantId,
+                "conditions": [c.model_dump() for c in combatant.conditions],
                 "log": log_msg,
             },
         )

@@ -3,9 +3,19 @@ from collections import defaultdict
 
 from app.managers.connection import ConnectionManager
 from app.models.domain import CombatSession
-from app.models.events import GMUpdateCombatantPayload, UpdateBurdenPayload
+from app.models.events import (
+    ConditionSavePayload,
+    GMUpdateCombatantPayload,
+    UpdateBurdenPayload,
+)
 from app.services.gm_service import GMService
 from app.services.player_service import PlayerService
+
+# Validados antes da autorização, que usa só o combatantId do próprio evento.
+VALIDATED_PLAYER_EVENTS = {
+    "UPDATE_BURDEN": UpdateBurdenPayload,
+    "CONDITION_SAVE": ConditionSavePayload,
+}
 
 GM_EVENTS = {
     "GM_CONNECT",
@@ -116,7 +126,7 @@ class GameLogic:
                 self._authorize_sheet(state, active_id, identity)
             return
 
-        if event_type in ("UPDATE_BURDEN", "UPDATE_FOCUS", "MANUAL_UPDATE"):
+        if event_type in VALIDATED_PLAYER_EVENTS or event_type in ("UPDATE_FOCUS", "MANUAL_UPDATE"):
             # Autoriza exatamente o combatente que o serviço vai atualizar.
             actor_id = payload.get("combatantId")
         else:
@@ -235,10 +245,10 @@ class GameLogic:
 
             # 4. Processamento da Lógica
             previous_combatants = set(state.combatants)
-            if event_type == "UPDATE_BURDEN":
+            if event_type in VALIDATED_PLAYER_EVENTS:
                 # Valida antes de autorizar e repassa só os campos do evento:
                 # um attackerId/targetId extra não pode desviar a autorização.
-                validated = UpdateBurdenPayload(**payload).model_dump()
+                validated = VALIDATED_PLAYER_EVENTS[event_type](**payload).model_dump()
                 if "clientId" in payload:
                     validated["clientId"] = payload["clientId"]
                 payload = validated
@@ -282,6 +292,8 @@ class GameLogic:
                     await PlayerService.apply_condition(state, payload)
                 case "REMOVE_CONDITION":
                     await PlayerService.remove_condition(state, payload)
+                case "CONDITION_SAVE":
+                    await PlayerService.condition_save(state, payload)
                 case "REQUEST_SAVING_THROW" | "SAVING_THROW_REQUESTED":
                     await PlayerService.request_saving_throw(state, payload)
                 case "SUBMIT_SAVING_THROW" | "SAVING_THROW_SUBMITTED":

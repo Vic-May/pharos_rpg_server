@@ -47,6 +47,8 @@ def resolve_saving_throw(
             (c.name for c in getattr(target, "conditions", []) if c.name in AUTO_FAIL_PHYS_CONDITIONS),
             None,
         )
+        if auto_cond is None and attribute_name == "Destreza" and target.encumbrance == "overloaded":
+            auto_cond = "Sobrecarga"
         if auto_cond:
             return {
                 "roll": roll_result,

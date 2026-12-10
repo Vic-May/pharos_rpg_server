@@ -70,7 +70,9 @@ class Stance(BaseModel):
 ConditionName = Literal[
     "Cego", "Surdo", "Prostrado", "Confuso", "Amedrontado",
     "Intimidado", "Incapacitado", "Paralisado", "Envenenado",
-    "Agarrado", "Imobilizado", "Lento", "Atordoado"
+    "Agarrado", "Lento", "Atordoado",
+    # Livro de Regras: Condições e Especializações (Vanguarda).
+    "Imobilizado", "Distraído", "Brecha",
 ]
 
 
@@ -81,6 +83,11 @@ class ActiveCondition(BaseModel):
     durationTurns: int | None = None  # None = permanente até remoção manual
     sourceId: str  # Quem aplicou
     description: str  # Efeito mecânico
+    # Salvaguarda para sair da condição no fim do próprio turno (definida pelo
+    # Mestre ao aplicar); sem ela, a condição sai pela duração ou pelo Mestre.
+    saveAttribute: AttributeName | None = None
+    saveDC: int | None = Field(default=None, ge=1, le=40)
+    saveAttempted: bool = False
 
 
 class Spell(BaseModel):
