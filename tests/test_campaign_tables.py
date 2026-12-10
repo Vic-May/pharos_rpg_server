@@ -239,3 +239,122 @@ class CampaignTablesTests(unittest.TestCase):
             headers={"Authorization": f"Bearer {self.gm_token}"},
         )
         self.assertEqual(rem.status_code, 204)
+
+    def test_shop_table_purchase_stock_and_visibility(self):
+        shop = self.client.post(
+            f"/campaigns/{self.campaign_id}/tables",
+            headers={"Authorization": f"Bearer {self.gm_token}"},
+            json={
+                "title": "Ferreiro & Boticário de Mava",
+                "kind": "shop",
+                "category": "Mercante",
+                "description": "Itens disponíveis na praça central.",
+                "columns": ["Item", "Preço (P)", "Tipo", "Peso", "Qtd", "Descrição"],
+                "rows": [
+                    {
+                        "id": "item_potion",
+                        "cells": ["Poção de Cura", "50", "Consumível", "0,5 kg", "1", "Cura 2d6 PV"],
+                        "shopItem": {
+                            "name": "Poção de Cura",
+                            "price": 50,
+                            "quantity": 1,
+                            "weight": 0.5,
+                            "itemType": "consumable",
+                            "description": "Cura 2d6 PV",
+                            "stock": 2,
+                        },
+                    },
+                    {
+                        "id": "item_arrows",
+                        "cells": ["Aljava de Flechas", "20", "Equipamento", "1 kg", "20", "Pacote com 20 flechas"],
+                        "shopItem": {
+                            "name": "Flechas",
+                            "price": 20,
+                            "quantity": 20,
+                            "weight": 1.0,
+                            "itemType": "equipment",
+                            "description": "Pacote com 20 flechas",
+                            "stock": None,
+                        },
+                    },
+                ],
+                "visibility": "selected",
+                "visibleToMemberIds": [self.p1_id],
+            },
+        )
+        self.assertEqual(shop.status_code, 201)
+        shop_id = shop.json()["id"]
+
+        # p2 não tem visibilidade -> 404
+        blocked = self.client.post(
+            f"/campaigns/{self.campaign_id}/tables/{shop_id}/purchase",
+            headers={"Authorization": f"Bearer {self.p2_token}"},
+            json={"rowId": "item_potion", "units": 1},
+        )
+        self.assertEqual(blocked.status_code, 404)
+
+        # p1 compra 2 poções -> esgota estoque (2 -> 0)
+        buy1 = self.client.post(
+            f"/campaigns/{self.campaign_id}/tables/{shop_id}/purchase",
+            headers={"Authorization": f"Bearer {self.p1_token}"},
+            json={"rowId": "item_potion", "units": 2},
+        )
+        self.assertEqual(buy1.status_code, 200)
+        body1 = buy1.json()
+        self.assertEqual(body1["purchased"]["totalCost"], 100)
+        self.assertEqual(body1["purchased"]["totalQuantity"], 2)
+        self.assertEqual(body1["purchased"]["item"]["stock"], 0)
+
+        # Estoque zerado -> 409 Conflict
+        buy_empty = self.client.post(
+            f"/campaigns/{self.campaign_id}/tables/{shop_id}/purchase",
+            headers={"Authorization": f"Bearer {self.p1_token}"},
+            json={"rowId": "item_potion", "units": 1},
+        )
+        self.assertEqual(buy_empty.status_code, 409)
+
+        # Item com estoque ilimitado (stock=None) entrega 40 flechas por 40 Pratas
+        buy_arrows = self.client.post(
+            f"/campaigns/{self.campaign_id}/tables/{shop_id}/purchase",
+            headers={"Authorization": f"Bearer {self.p1_token}"},
+            json={"rowId": "item_arrows", "units": 2},
+        )
+        self.assertEqual(buy_arrows.status_code, 200)
+        self.assertEqual(buy_arrows.json()["purchased"]["totalCost"], 40)
+        self.assertEqual(buy_arrows.json()["purchased"]["totalQuantity"], 40)
+        self.assertIsNone(buy_arrows.json()["purchased"]["item"]["stock"])
+
+    def test_migrates_legacy_table_kind_check_constraint_to_allow_shop(self):
+        import sqlite3
+
+        legacy_path = Path(self.tmp.name) / "legacy_tables.sqlite3"
+        conn = sqlite3.connect(legacy_path)
+        conn.executescript("""
+            CREATE TABLE campaign_tables (
+                id TEXT PRIMARY KEY,
+                campaign_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('roll', 'reference')),
+                category TEXT NOT NULL DEFAULT 'Geral',
+                dice_formula TEXT,
+                description TEXT NOT NULL DEFAULT '',
+                gm_notes TEXT NOT NULL DEFAULT '',
+                columns_json TEXT NOT NULL DEFAULT '[]',
+                rows_json TEXT NOT NULL DEFAULT '[]',
+                location_id TEXT,
+                visibility TEXT NOT NULL CHECK (visibility IN ('party', 'gm', 'selected')),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+        """)
+        conn.commit()
+        conn.close()
+
+        # Reabrir com CampaignStore dispara _migrate_table_kinds automaticamente
+        CampaignStore(legacy_path)
+        conn = sqlite3.connect(legacy_path)
+        ddl = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='campaign_tables'"
+        ).fetchone()[0]
+        conn.close()
+        self.assertIn("'shop'", ddl)
