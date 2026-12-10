@@ -129,6 +129,8 @@ class CombatWeaponData(BaseModel):
     damageIncludesAttribute: bool | None = None
     # Propriedade Recarga marcada à mão pelo Mestre; None = o app deduz pelo nome.
     reload: bool | None = None
+    # False: a classe não tem proficiência na arma (o app não soma a Proficiência).
+    proficient: bool | None = None
 
 
 class NpcPhase(BaseModel):
