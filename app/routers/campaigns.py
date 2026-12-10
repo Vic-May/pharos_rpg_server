@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import settings
 from app.managers.connection import manager
-from app.models.domain import CombatSession, Combatant
+from app.models.domain import Combatant, CombatSession
 from app.services.campaign_store import CampaignStore
 
 router = APIRouter()
@@ -141,18 +141,36 @@ class LocationBody(BaseModel):
     visibleToMemberIds: list[str] = Field(default_factory=list, max_length=100)
 
 
+class ShopItemBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=160)
+    price: int = Field(default=0, ge=0, le=1_000_000)
+    quantity: int = Field(default=1, ge=1, le=1000)
+    weight: float = Field(default=0, ge=0, le=10000)
+    itemType: Literal["consumable", "equipment", "key", "loot"] = "equipment"
+    description: str = Field(default="", max_length=2000)
+    stock: int | None = Field(default=None, ge=0, le=10000)
+
+
 class TableRowBody(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     id: str = Field(min_length=1, max_length=64)
     min: int | None = None
     max: int | None = None
     cells: list[str] = Field(default_factory=list, max_length=20)
+    shopItem: ShopItemBody | None = None
+
+
+class ShopPurchaseBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    rowId: str = Field(min_length=1, max_length=64)
+    units: int = Field(default=1, ge=1, le=100)
 
 
 class CampaignTableBody(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     title: str = Field(min_length=1, max_length=160)
-    kind: Literal["roll", "reference"] = "reference"
+    kind: Literal["roll", "reference", "shop"] = "reference"
     category: str = Field(default="Geral", max_length=80)
     diceFormula: str | None = Field(default=None, max_length=32)
     description: str = Field(default="", max_length=20000)
@@ -726,6 +744,23 @@ def update_table(
 def delete_table(campaign_id: str, table_id: str, user: User, store: Store):
     store.delete_table(user["id"], campaign_id, table_id)
     return Response(status_code=204)
+
+
+@router.post("/campaigns/{campaign_id}/tables/{table_id}/purchase")
+def purchase_table_item(
+    campaign_id: str,
+    table_id: str,
+    body: ShopPurchaseBody,
+    user: User,
+    store: Store,
+):
+    return store.purchase_table_item(
+        user["id"],
+        campaign_id,
+        table_id,
+        body.rowId,
+        body.units,
+    )
 
 
 # --- NPC TEMPLATE LIBRARY (BESTIÁRIO DO MESTRE) ---

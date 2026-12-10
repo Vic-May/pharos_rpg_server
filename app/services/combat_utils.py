@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any
 
 from app.models.domain import Combatant
 
@@ -11,7 +11,7 @@ RELEVANT_SAVE_ATTRIBUTES = [
 ]
 
 
-def calculate_save_dc(attacker: Combatant, attribute_name: Optional[str] = None) -> int:
+def calculate_save_dc(attacker: Combatant, attribute_name: str | None = None) -> int:
     """Calcula a Classe de Dificuldade (CD) para salvaguarda: 8 + Proficiência + Modificador."""
     level = getattr(attacker, "level", 1) or 1
     prof = max(2, (level - 1) // 4 + 2)
@@ -33,12 +33,34 @@ def get_target_save_modifier(target: Combatant, attribute_name: str) -> int:
     return attr.modifier if attr else 0
 
 
+AUTO_FAIL_PHYS_CONDITIONS = {"Paralisado", "Atordoado"}
+
+
 def resolve_saving_throw(
     target: Combatant, attribute_name: str, save_dc: int, roll_result: int
-) -> Dict[str, Any]:
-    """Avalia o resultado da salvaguarda considerando críticos (20 nat passa, 1 nat falha)."""
+) -> dict[str, Any]:
+    """Avalia a salvaguarda considerando condições de falha automática e críticos."""
     modifier = get_target_save_modifier(target, attribute_name)
     total = roll_result + modifier
+    if attribute_name in ("Força", "Destreza"):
+        auto_cond = next(
+            (c.name for c in getattr(target, "conditions", []) if c.name in AUTO_FAIL_PHYS_CONDITIONS),
+            None,
+        )
+        if auto_cond is None and attribute_name == "Destreza" and target.encumbrance == "overloaded":
+            auto_cond = "Sobrecarga"
+        if auto_cond:
+            return {
+                "roll": roll_result,
+                "modifier": modifier,
+                "total": total,
+                "passed": False,
+                "is_crit_success": False,
+                "is_crit_fail": roll_result == 1,
+                "auto_failed": True,
+                "auto_fail_reason": f"{auto_cond} falha automaticamente em {attribute_name}",
+            }
+
     is_crit_success = roll_result == 20
     is_crit_fail = roll_result == 1
     passed = is_crit_success or (not is_crit_fail and total >= save_dc)
@@ -49,6 +71,7 @@ def resolve_saving_throw(
         "passed": passed,
         "is_crit_success": is_crit_success,
         "is_crit_fail": is_crit_fail,
+        "auto_failed": False,
     }
 
 

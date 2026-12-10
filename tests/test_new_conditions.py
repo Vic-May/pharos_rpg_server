@@ -42,6 +42,16 @@ class ConditionSaves(unittest.IsolatedAsyncioTestCase):
     async def conditions(self, cid="hero"):
         return (await self.manager.get_state("room")).combatants[cid].conditions
 
+    async def save(self, condition, roll, **extra):
+        await self.send("CONDITION_SAVE", {
+            "clientId": "p-1", "combatantId": "hero", "conditionId": condition.id,
+            "roll": roll, **extra,
+        }, self.hero)
+
+    async def advance_round(self):
+        for _ in range(3):
+            await self.send("END_TURN", {}, self.gm)
+
     async def apply(self, **extra):
         await self.send("APPLY_CONDITION", {
             "combatantId": "hero", "conditionName": "Envenenado", "description": "",
@@ -60,18 +70,41 @@ class ConditionSaves(unittest.IsolatedAsyncioTestCase):
 
     async def test_passing_the_save_removes_the_condition(self):
         condition = await self.apply()
-        await self.send("CONDITION_SAVE", {"clientId": "p-1", "combatantId": "hero", "conditionId": condition.id, "total": 12}, self.hero)
+        await self.save(condition, 9, total=80)
         self.assertEqual(len(await self.conditions()), 1, "12 contra CD 13: continua")
-        await self.send("CONDITION_SAVE", {"clientId": "p-1", "combatantId": "hero", "conditionId": condition.id, "total": 13}, self.hero)
+        await self.save(condition, 20)
+        self.assertEqual(len(await self.conditions()), 1, "não há nova tentativa no mesmo turno")
+        await self.advance_round()
+        await self.save(condition, 10, total=1, autoFail=True)
         self.assertEqual(await self.conditions(), [])
         self.assertIn("não está mais Envenenado", (await self.manager.get_state("room")).logs[-1])
 
     async def test_auto_fail_never_removes(self):
-        condition = await self.apply()
-        await self.send("CONDITION_SAVE", {
-            "clientId": "p-1", "combatantId": "hero", "conditionId": condition.id, "total": 30, "autoFail": True,
-        }, self.hero)
+        condition = await self.apply(conditionName="Atordoado", saveAttribute="Força")
+        await self.save(condition, 20, autoFail=False)
         self.assertEqual(len(await self.conditions()), 1)
+        self.assertTrue((await self.conditions())[0].saveAttempted)
+
+    async def test_save_is_refused_outside_the_actors_turn(self):
+        condition = await self.apply()
+        await self.send("END_TURN", {}, self.gm)
+        with self.assertRaisesRegex(ValueError, "turno ativo"):
+            await self.save(condition, 20)
+        self.assertEqual(len(await self.conditions()), 1)
+
+    async def test_roll_is_required_without_an_automatic_failure(self):
+        condition = await self.apply()
+        with self.assertRaisesRegex(ValueError, "d20"):
+            await self.save(condition, None)
+        self.assertFalse((await self.conditions())[0].saveAttempted)
+
+    async def test_overloaded_dexterity_save_fails_without_a_roll(self):
+        state = await self.manager.get_state("room")
+        state.combatants["hero"].encumbrance = "overloaded"
+        self.manager.raw = state.model_dump_json()
+        condition = await self.apply(saveAttribute="Destreza")
+        await self.save(condition, None)
+        self.assertTrue((await self.conditions())[0].saveAttempted)
 
     async def test_players_only_save_for_their_own_combatant(self):
         await self.send("APPLY_CONDITION", {
@@ -91,22 +124,21 @@ class ConditionSaves(unittest.IsolatedAsyncioTestCase):
             "saveAttribute": "Constituição", "saveDC": 10,
         }, self.gm)
         condition = (await self.conditions("goblin"))[0]
-        await self.send("CONDITION_SAVE", {"clientId": "gm-1", "combatantId": "goblin", "conditionId": condition.id, "total": 15}, self.gm)
+        await self.send("END_TURN", {}, self.gm)
+        await self.send("END_TURN", {}, self.gm)
+        await self.send("CONDITION_SAVE", {"clientId": "gm-1", "combatantId": "goblin", "conditionId": condition.id, "roll": 15}, self.gm)
         self.assertEqual(await self.conditions("goblin"), [])
 
     async def test_conditions_without_a_save_ignore_the_command(self):
         await self.send("APPLY_CONDITION", {"combatantId": "hero", "conditionName": "Cego", "description": ""}, self.gm)
         condition = (await self.conditions())[0]
-        await self.send("CONDITION_SAVE", {"clientId": "p-1", "combatantId": "hero", "conditionId": condition.id, "total": 30}, self.hero)
+        await self.save(condition, 20)
         self.assertEqual(len(await self.conditions()), 1)
 
     async def test_natural_twenty_passes_and_natural_one_fails(self):
         condition = await self.apply()
-        await self.send("CONDITION_SAVE", {
-            "clientId": "p-1", "combatantId": "hero", "conditionId": condition.id, "total": 25, "roll": 1,
-        }, self.hero)
+        await self.save(condition, 1, total=25)
         self.assertEqual(len(await self.conditions()), 1, "1 natural falha mesmo com total alto")
-        await self.send("CONDITION_SAVE", {
-            "clientId": "p-1", "combatantId": "hero", "conditionId": condition.id, "total": 8, "roll": 20,
-        }, self.hero)
+        await self.advance_round()
+        await self.save(condition, 20, total=8)
         self.assertEqual(await self.conditions(), [], "20 natural passa")

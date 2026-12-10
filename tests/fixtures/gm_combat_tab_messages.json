@@ -1,0 +1,54 @@
+[
+ {
+  "type": "GM_UPDATE_COMBATANT",
+  "payload": {
+   "clientId": "gm-1",
+   "combatantId": "a",
+   "field": "hp_current",
+   "value": 15
+  }
+ },
+ {
+  "type": "GM_UPDATE_COMBATANT",
+  "payload": {
+   "clientId": "gm-1",
+   "combatantId": "c",
+   "field": "initiative",
+   "value": 20
+  }
+ },
+ {
+  "type": "GM_ADD_NPC",
+  "payload": {
+   "clientId": "gm-1",
+   "id": "17969130831570.47335402591824427",
+   "name": "Bandido",
+   "baseName": "Bandido",
+   "type": "npc",
+   "initiative": 25,
+   "hp": {
+    "current": 12,
+    "max": 12
+   },
+   "focus": {
+    "current": 0,
+    "max": 0
+   },
+   "armorClass": 13,
+   "attributes": {},
+   "stances": [],
+   "skills": [],
+   "spells": [],
+   "activeStanceId": null,
+   "turnActions": {
+    "standard": true,
+    "bonus": true,
+    "reaction": true
+   },
+   "deathSaves": {
+    "successes": 0,
+    "failures": 0
+   }
+  }
+ }
+]

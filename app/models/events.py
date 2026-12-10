@@ -51,11 +51,8 @@ class ConditionSavePayload(BaseModel):
 
     combatantId: str
     conditionId: str
-    total: int = Field(ge=-20, le=80)
-    # d20 natural: 20 sempre passa e 1 sempre falha, como no app.
+    # Sem d20 só quando as condições da sessão determinam falha automática.
     roll: int | None = Field(default=None, ge=1, le=20)
-    # Falha automática (ex.: Atordoado em salvaguarda de Força ou Destreza).
-    autoFail: bool = False
 
 
 class RemoveConditionPayload(BaseModel):
@@ -99,6 +96,8 @@ class RequestSavingThrowPayload(BaseModel):
     saveDC: int
     baseDamage: int = 0
     halfOnSave: bool = True
+    effectDescription: str | None = None
+    conditionOnFail: ConditionName | None = None
     targetIds: list[str]
     costType: ActionCostType = "none"
     focusCost: int = 0
@@ -180,6 +179,17 @@ class SubmitSavingThrowPayload(BaseModel):
 class StatsPairPayload(BaseModel):
     current: int = Field(ge=0)
     max: int = Field(ge=0)
+
+
+class GMUpdateCombatantPayload(BaseModel):
+    """Mestre muda vida, foco ou iniciativa de um combatente.
+
+    Qualquer outro campo é recusado: antes, tudo que não era vida virava foco.
+    """
+
+    combatantId: str
+    field: Literal["hp_current", "current_focus", "initiative"]
+    value: int
 
 
 class UpdateBurdenPayload(BaseModel):

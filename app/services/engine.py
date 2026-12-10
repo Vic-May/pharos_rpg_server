@@ -3,7 +3,11 @@ from collections import defaultdict
 
 from app.managers.connection import ConnectionManager
 from app.models.domain import CombatSession
-from app.models.events import ConditionSavePayload, UpdateBurdenPayload
+from app.models.events import (
+    ConditionSavePayload,
+    GMUpdateCombatantPayload,
+    UpdateBurdenPayload,
+)
 from app.services.gm_service import GMService
 from app.services.player_service import PlayerService
 
@@ -122,7 +126,7 @@ class GameLogic:
                 self._authorize_sheet(state, active_id, identity)
             return
 
-        if event_type in VALIDATED_PLAYER_EVENTS:
+        if event_type in VALIDATED_PLAYER_EVENTS or event_type in ("UPDATE_FOCUS", "MANUAL_UPDATE"):
             # Autoriza exatamente o combatente que o serviço vai atualizar.
             actor_id = payload.get("combatantId")
         else:
@@ -248,6 +252,12 @@ class GameLogic:
                 if "clientId" in payload:
                     validated["clientId"] = payload["clientId"]
                 payload = validated
+            elif event_type == "GM_UPDATE_COMBATANT":
+                # Campo desconhecido é recusado antes de mexer no estado.
+                validated = GMUpdateCombatantPayload(**payload).model_dump()
+                if "clientId" in payload:
+                    validated["clientId"] = payload["clientId"]
+                payload = validated
             self._authorize(state, event_type, payload, identity)
             match event_type:
                 case "GM_CONNECT":
@@ -266,6 +276,8 @@ class GameLogic:
                     await PlayerService.join_session(state, payload)
                 case "MANUAL_UPDATE":
                     await PlayerService.update_hp(state, payload)
+                case "UPDATE_FOCUS":
+                    await PlayerService.update_focus(state, payload)
                 case "CHANGE_STANCE":
                     await PlayerService.change_stance(state, payload)
                 case "UPDATE_BURDEN":
@@ -300,8 +312,15 @@ class GameLogic:
                     # Muda máximos, deslocamento e ações: todos recebem o estado.
                     "UPDATE_BURDEN",
                 ]
-                if event_type in structural_events or previous_combatants != set(
-                    state.combatants
+                # Iniciativa nova muda a ordem da fila: todos recebem o estado.
+                reordered = (
+                    event_type == "GM_UPDATE_COMBATANT"
+                    and payload.get("field") == "initiative"
+                )
+                if (
+                    event_type in structural_events
+                    or reordered
+                    or previous_combatants != set(state.combatants)
                 ):
                     # broadcast_state já faz set + publish
                     await self.manager.broadcast_state(session_id, state)

@@ -87,6 +87,7 @@ class ActiveCondition(BaseModel):
     # Mestre ao aplicar); sem ela, a condição sai pela duração ou pelo Mestre.
     saveAttribute: AttributeName | None = None
     saveDC: int | None = Field(default=None, ge=1, le=40)
+    saveAttempted: bool = False
 
 
 class Spell(BaseModel):
@@ -99,6 +100,12 @@ class Spell(BaseModel):
     cost: int = 0
 
     isAttack: bool = False
+    isAreaAttack: bool = False
+    saveAttribute: AttributeName | None = None
+    saveEffect: str | None = None
+    conditionOnFail: ConditionName | None = None
+    durationTurns: int | None = None
+    halfOnSave: bool | None = None
     damageFormula: str | None = None  # Ex: "1d10"
     actionType: str = "standard"
 
@@ -153,6 +160,8 @@ class Combatant(BaseModel):
     sheetId: str | None = None
     name: str
     baseName: str | None = None
+    level: int = Field(default=1, ge=1)
+    medicineBonus: int | None = None
     image: str | None = None
     compendiumSlug: str | None = None
     feats: list[CombatFeat] = Field(default_factory=list)
