@@ -107,7 +107,7 @@ class CampaignStore:
                     id TEXT PRIMARY KEY,
                     campaign_id TEXT NOT NULL REFERENCES campaigns(id),
                     title TEXT NOT NULL,
-                    kind TEXT NOT NULL CHECK (kind IN ('roll', 'reference')),
+                    kind TEXT NOT NULL CHECK (kind IN ('roll', 'reference', 'shop')),
                     category TEXT NOT NULL DEFAULT 'Geral',
                     dice_formula TEXT,
                     description TEXT NOT NULL DEFAULT '',
@@ -232,6 +232,7 @@ class CampaignStore:
                 conn.execute("ALTER TABLE members ADD COLUMN character_data TEXT")
         self._migrate_npc_visibility()
         self._migrate_locations()
+        self._migrate_table_kinds()
 
     def _migrate_npc_visibility(self) -> None:
         with closing(sqlite3.connect(self.path, timeout=5)) as conn:
@@ -294,6 +295,42 @@ class CampaignStore:
                     conn.execute(
                         f"ALTER TABLE {table} ADD COLUMN location_id TEXT REFERENCES campaign_locations(id) ON DELETE SET NULL"
                     )
+
+    def _migrate_table_kinds(self) -> None:
+        with closing(sqlite3.connect(self.path, timeout=5)) as conn:
+            conn.row_factory = sqlite3.Row
+            # Mantém foreign_keys OFF durante o rebuild para preservar campaign_table_visibility.
+            conn.execute("PRAGMA foreign_keys = OFF")
+            ddl = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'campaign_tables'"
+            ).fetchone()
+            if ddl and ddl["sql"] and "'shop'" not in ddl["sql"]:
+                with conn:
+                    conn.executescript("""
+                        CREATE TABLE campaign_tables_new (
+                            id TEXT PRIMARY KEY,
+                            campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+                            title TEXT NOT NULL,
+                            kind TEXT NOT NULL CHECK (kind IN ('roll', 'reference', 'shop')),
+                            category TEXT NOT NULL DEFAULT 'Geral',
+                            dice_formula TEXT,
+                            description TEXT NOT NULL DEFAULT '',
+                            gm_notes TEXT NOT NULL DEFAULT '',
+                            columns_json TEXT NOT NULL DEFAULT '[]',
+                            rows_json TEXT NOT NULL DEFAULT '[]',
+                            location_id TEXT REFERENCES campaign_locations(id) ON DELETE SET NULL,
+                            visibility TEXT NOT NULL CHECK (visibility IN ('party', 'gm', 'selected')),
+                            created_at TEXT NOT NULL,
+                            updated_at TEXT NOT NULL
+                        );
+                        INSERT INTO campaign_tables_new
+                        SELECT id, campaign_id, title, kind, category, dice_formula,
+                               description, gm_notes, columns_json, rows_json,
+                               location_id, visibility, created_at, updated_at
+                        FROM campaign_tables;
+                        DROP TABLE campaign_tables;
+                        ALTER TABLE campaign_tables_new RENAME TO campaign_tables;
+                    """)
 
     def _connect(self) -> sqlite3.Connection:
         return open_connection(self.path)
@@ -930,7 +967,7 @@ class CampaignStore:
         if row["monsters_data"]:
             try:
                 monsters = json.loads(row["monsters_data"])
-            except Exception:
+            except (json.JSONDecodeError, TypeError):
                 monsters = []
         return {
             "id": row["id"],
@@ -1636,6 +1673,92 @@ class CampaignStore:
             if deleted.rowcount == 0:
                 raise CampaignError(404, "Tabela não encontrada.")
 
+    def purchase_table_item(
+        self,
+        user_id: str,
+        campaign_id: str,
+        table_id: str,
+        row_id: str,
+        units: int = 1,
+    ) -> dict:
+        if units < 1:
+            raise CampaignError(422, "A quantidade comprada deve ser ao menos 1.")
+        with closing(self._connect()) as conn, conn:
+            role = self._member(conn, campaign_id, user_id)["role"]
+            is_gm = role == "gm"
+            row = conn.execute(
+                "SELECT * FROM campaign_tables WHERE id = ? AND campaign_id = ?",
+                (table_id, campaign_id),
+            ).fetchone()
+            if not row:
+                raise CampaignError(404, "Tabela não encontrada.")
+
+            if not is_gm:
+                if row["visibility"] == "gm":
+                    raise CampaignError(404, "Tabela não encontrada.")
+                if row["visibility"] == "selected":
+                    allowed = conn.execute(
+                        "SELECT 1 FROM campaign_table_visibility WHERE table_id = ? AND user_id = ?",
+                        (table_id, user_id),
+                    ).fetchone()
+                    if not allowed:
+                        raise CampaignError(404, "Tabela não encontrada.")
+
+            if row["kind"] != "shop":
+                raise CampaignError(422, "Esta tabela não é uma loja.")
+
+            try:
+                rows_list = json.loads(row["rows_json"]) if row["rows_json"] else []
+            except (json.JSONDecodeError, TypeError):
+                rows_list = []
+
+            target_row = next(
+                (entry for entry in rows_list if isinstance(entry, dict) and entry.get("id") == row_id),
+                None,
+            )
+            if not target_row or not isinstance(target_row.get("shopItem"), dict):
+                raise CampaignError(404, "Item da loja não encontrado.")
+
+            shop_item = target_row["shopItem"]
+            stock = shop_item.get("stock")
+            if stock is not None:
+                if int(stock) < units:
+                    raise CampaignError(
+                        409,
+                        f"Estoque insuficiente (disponível: {int(stock)}).",
+                    )
+                shop_item["stock"] = int(stock) - units
+                now = datetime.now(UTC).isoformat()
+                conn.execute(
+                    "UPDATE campaign_tables SET rows_json = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
+                    (json.dumps(rows_list, ensure_ascii=False), now, table_id, campaign_id),
+                )
+                row = conn.execute(
+                    "SELECT * FROM campaign_tables WHERE id = ?", (table_id,)
+                ).fetchone()
+
+            price = max(0, int(shop_item.get("price", 0)))
+            quantity = max(1, int(shop_item.get("quantity", 1)))
+            vis_ids = self._table_visible_map(conn, [table_id]).get(table_id) if is_gm else None
+            visible_locs = (
+                None if is_gm else self._visible_location_ids(conn, campaign_id, user_id)
+            )
+            return {
+                "table": self._table(
+                    row,
+                    is_gm=is_gm,
+                    visible_to_member_ids=vis_ids,
+                    visible_location_ids=visible_locs,
+                ),
+                "purchased": {
+                    "rowId": row_id,
+                    "units": units,
+                    "totalCost": price * units,
+                    "totalQuantity": quantity * units,
+                    "item": shop_item,
+                },
+            }
+
     # --- LOCATIONS ---
     @staticmethod
     def _visible_location_ids(
@@ -2052,50 +2175,4 @@ class CampaignStore:
                 (user_id,),
             ).fetchall()
             return [self._npc_template(row) for row in rows]
-
-    # --- COMPÊNDIO (BESTIÁRIO & HERBÁRIO) ---
-    def list_compendium(self, user_id: str, campaign_id: str) -> list[dict]:
-        with closing(self._connect()) as conn:
-            role = self._member(conn, campaign_id, user_id)["role"]
-            return compendium_records.list_compendium_rows(
-                conn, campaign_id, user_id, is_gm=role == "gm"
-            )
-
-    def upsert_compendium_entry(
-        self,
-        user_id: str,
-        campaign_id: str,
-        data: dict,
-        entry_id: str | None = None,
-    ) -> dict:
-        with closing(self._connect()) as conn, conn:
-            if self._member(conn, campaign_id, user_id)["role"] != "gm":
-                raise CampaignError(403, "Apenas o mestre pode editar o compêndio.")
-            if not (data.get("name") or "").strip():
-                raise CampaignError(400, "Nome da entrada é obrigatório.")
-            return compendium_records.upsert_compendium_entry(
-                conn, campaign_id, data, entry_id=entry_id
-            )
-
-    def delete_compendium_entry(
-        self, user_id: str, campaign_id: str, entry_id: str
-    ) -> None:
-        with closing(self._connect()) as conn, conn:
-            if self._member(conn, campaign_id, user_id)["role"] != "gm":
-                raise CampaignError(403, "Apenas o mestre pode excluir entradas.")
-            deleted = conn.execute(
-                "DELETE FROM campaign_compendium_entries WHERE id = ? AND campaign_id = ?",
-                (entry_id, campaign_id),
-            )
-            if deleted.rowcount == 0:
-                raise CampaignError(404, "Entrada do compêndio não encontrada.")
-
-    def save_compendium_note(
-        self, user_id: str, campaign_id: str, entry_id: str, note: str
-    ) -> dict:
-        with closing(self._connect()) as conn, conn:
-            role = self._member(conn, campaign_id, user_id)["role"]
-            return compendium_records.save_compendium_note(
-                conn, campaign_id, entry_id, user_id, note, is_gm=role == "gm"
-            )
 
