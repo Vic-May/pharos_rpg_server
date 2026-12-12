@@ -38,3 +38,9 @@ class WeaponProficiency(unittest.TestCase):
     def test_proficiency_flag_survives_the_model(self):
         weapon = CombatWeaponData(name="Espada", damage="1d8", attribute="Força", attackBonus=0, range="1,5m", proficient=False)
         self.assertIs(CombatWeaponData.model_validate_json(weapon.model_dump_json()).proficient, False)
+
+    def test_total_hit_flag_survives_the_model(self):
+        weapon = CombatWeaponData(name="Garras", damage="2d6+3", attribute="Força", attackBonus=0, range="1,5m",
+                                  attackBonusIsTotal=True)
+        restored = CombatWeaponData.model_validate_json(weapon.model_dump_json())
+        self.assertEqual((restored.attackBonusIsTotal, restored.attackBonus), (True, 0))

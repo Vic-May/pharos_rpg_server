@@ -131,6 +131,8 @@ class CombatWeaponData(BaseModel):
     reload: bool | None = None
     # False: a classe não tem proficiência na arma (o app não soma a Proficiência).
     proficient: bool | None = None
+    # True: attackBonus já é o acerto total da ficha (criaturas do compêndio).
+    attackBonusIsTotal: bool | None = None
 
 
 class NpcPhase(BaseModel):
