@@ -365,7 +365,9 @@ class PlayerService:
         expired_conditions = []
         remaining_conditions = []
         for cond in next_actor.conditions:
-            cond.saveAttempted = False
+            # A salvaguarda de fim de turno é uma por rodada (no último turno).
+            if turn_of_round == 1:
+                cond.saveAttempted = False
             if cond.durationTurns is not None and turn_of_round == 1:
                 cond.durationTurns -= 1
                 if cond.durationTurns <= 0:
@@ -769,6 +771,9 @@ class PlayerService:
         combatant = state.combatants.get(data.combatantId)
         if combatant is None:
             return
+        # Com dois turnos por rodada, a salvaguarda fica para o último.
+        if turn_number(state.turn_order[state.turn_index]) < combatant.turnsPerRound:
+            raise ValueError("A salvaguarda da condição fica para o último turno da rodada.")
         condition = next(
             (c for c in combatant.conditions if c.id == data.conditionId), None
         )

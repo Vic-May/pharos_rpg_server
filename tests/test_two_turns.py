@@ -67,6 +67,28 @@ class TwoTurnsPerRound(unittest.IsolatedAsyncioTestCase):
         await self.send("CONDITION_SAVE", {"clientId": "gm-1", "combatantId": "dragao", "conditionId": "c1", "total": 30, "roll": 20})
         self.assertEqual((await self.state()).combatants["dragao"].conditions, [], "salvaguarda aceita no 2º turno")
 
+    async def test_condition_save_is_refused_on_the_first_turn(self):
+        for _ in range(3):  # heroi -> dragão::2 -> goblin -> dragão
+            await self.send("END_TURN", {"clientId": "gm-1"})
+        self.assertEqual(await self.active(), ("dragao", 1))
+        with self.assertRaisesRegex(ValueError, "último turno"):
+            await self.send("CONDITION_SAVE", {"clientId": "gm-1", "combatantId": "dragao", "conditionId": "c1", "total": 30, "roll": 20})
+        conditions = (await self.state()).combatants["dragao"].conditions
+        self.assertEqual([c.id for c in conditions], ["c1"], "no 1º turno a salvaguarda é recusada")
+        self.assertFalse(conditions[0].saveAttempted)
+
+    async def test_save_attempt_resets_only_on_the_first_turn(self):
+        s = await self.state()
+        s.combatants["dragao"].conditions[0].saveAttempted = True
+        self.manager.raw = s.model_dump_json()
+        await self.send("END_TURN", {"clientId": "gm-1"})
+        self.assertEqual(await self.active(), ("dragao", 2))
+        self.assertTrue((await self.state()).combatants["dragao"].conditions[0].saveAttempted, "o 2º turno não libera outra tentativa")
+        for _ in range(2):  # goblin -> dragão (nova rodada)
+            await self.send("END_TURN", {"clientId": "gm-1"})
+        self.assertEqual(await self.active(), ("dragao", 1))
+        self.assertFalse((await self.state()).combatants["dragao"].conditions[0].saveAttempted)
+
     async def test_removing_the_creature_removes_both_turns(self):
         await self.send("GM_REMOVE_COMBATANT", {"clientId": "gm-1", "combatantId": "dragao"})
         s = await self.state()
