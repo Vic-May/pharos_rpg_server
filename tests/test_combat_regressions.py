@@ -3,8 +3,6 @@ import json
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from fastapi import WebSocketDisconnect
-
 from app.core.errors import ActionRejected
 from app.managers.connection import ConnectionManager
 from app.models.domain import Combatant, CombatSession
@@ -14,12 +12,12 @@ from app.services.player_service import PlayerService
 
 
 def actor(identifier, **updates):
-    data = dict(
-        id=identifier, name=identifier, type="npc", initiative=10,
-        hp={"current": 20, "max": 20}, focus={"current": 7, "max": 10},
-        armorClass=18, turnActions={"standard": False, "bonus": False, "reaction": False},
-        attributes={"Constituição": {"name": "Constituição", "value": 16, "modifier": 3}},
-    )
+    data = {
+        "id": identifier, "name": identifier, "type": "npc", "initiative": 10,
+        "hp": {"current": 20, "max": 20}, "focus": {"current": 7, "max": 10},
+        "armorClass": 18, "turnActions": {"standard": False, "bonus": False, "reaction": False},
+        "attributes": {"Constituição": {"name": "Constituição", "value": 16, "modifier": 3}},
+    }
     data.update(updates)
     return Combatant(**data)
 
@@ -57,11 +55,11 @@ class MemoryManager:
 
 class CombatRegressions(unittest.IsolatedAsyncioTestCase):
     async def test_reconnect_updates_maxima_and_armor_without_restoring_combat_resources(self):
-        stance = dict(id="shot", name="Queima-Roupa", benefit="", restriction="", maneuver="", acAttribute="Constituição")
+        stance = {"id": "shot", "name": "Queima-Roupa", "benefit": "", "restriction": "", "maneuver": "", "acAttribute": "Constituição"}
         old = actor("hero", type="player", baseArmorClass=18, armorClass=23, stances=[stance], activeStanceId="shot",
                     hp={"current": 8, "max": 20}, focus={"current": 2, "max": 10},
                     deathSaves={"successes": 1, "failures": 1},
-                    conditions=[dict(id="poison", name="Envenenado", appliedAtTurn=0, sourceId="gm", description="")])
+                    conditions=[{"id": "poison", "name": "Envenenado", "appliedAtTurn": 0, "sourceId": "gm", "description": ""}])
         incoming = actor("hero", type="player", baseArmorClass=19, armorClass=19, stances=[stance],
                          hp={"current": 27, "max": 27}, focus={"current": 12, "max": 12},
                          attributes={"Constituição": {"name": "Constituição", "value": 18, "modifier": 4}})
@@ -84,7 +82,7 @@ class CombatRegressions(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(old.armorClass, 21)
 
     async def test_reconnect_handles_removed_stances_lower_maxima_and_legacy_armor(self):
-        stance = dict(id="guard", name="Guarda", benefit="", restriction="", maneuver="", acBonus=2)
+        stance = {"id": "guard", "name": "Guarda", "benefit": "", "restriction": "", "maneuver": "", "acBonus": 2}
         old = actor("hero", type="player", armorClass=20, stances=[stance], activeStanceId="guard",
                     hp={"current": 27, "max": 27}, focus={"current": 8, "max": 10})
         incoming = actor("hero", type="player", armorClass=15, stances=[], hp={"current": 20, "max": 20}, focus={"current": 6, "max": 6})
@@ -103,8 +101,8 @@ class CombatRegressions(unittest.IsolatedAsyncioTestCase):
         player = actor("hero", type="player")
         pet = actor("pet", type="pet", ownerId="hero", hp={"current": 3, "max": 20})
         incoming_pet = actor("pet", type="pet", ownerId="hero", armorClass=15, hp={"current": 30, "max": 30})
-        player.weapons = actor("weapon", weapons={"melee": dict(name="Espada", damage="1d8", damageBonus=1,
-            damageIncludesAttribute=False, attribute="Força", attackBonus=0, range="1.5m")}).weapons
+        player.weapons = actor("weapon", weapons={"melee": {"name": "Espada", "damage": "1d8", "damageBonus": 1,
+            "damageIncludesAttribute": False, "attribute": "Força", "attackBonus": 0, "range": "1.5m"}}).weapons
         manager = MemoryManager(session(player, pet))
         await GameLogic(manager).handle_message("room", {"type": "JOIN_SESSION", "payload": {
             "combatant": player.model_dump(), "pet": incoming_pet.model_dump(),
@@ -124,8 +122,8 @@ class CombatRegressions(unittest.IsolatedAsyncioTestCase):
                 target = actor("target", hp={"current": 8, "max": 20})
                 state = session(attacker, target)
                 manager = MemoryManager(state)
-                payload = dict(attackerId="hero", targetId="target", actionName="Teste", costType=action,
-                               focusCost=2, damageAmount=0 if healing else 5, healingAmount=5 if healing else 0)
+                payload = {"attackerId": "hero", "targetId": "target", "actionName": "Teste", "costType": action,
+                               "focusCost": 2, "damageAmount": 0 if healing else 5, "healingAmount": 5 if healing else 0}
                 with patch("app.managers.connection.manager", manager):
                     await PlayerService.resolve_action(state, payload)
                     self.assertEqual(target.hp.current, 13 if healing else 3)
@@ -139,9 +137,9 @@ class CombatRegressions(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(attacker.focus.current, 5)
 
     async def test_feats_survive_join_snapshot_and_reconnection_without_reapplying_bonuses(self):
-        feat = dict(id="vigoroso", name="Vigoroso", category="Geral", benefit="+1 CON e PV por nível",
-                    slotLevel=3, manualBenefits=False)
-        custom = dict(id="faction", name="Facção", category="Social", benefit="Efeito manual")
+        feat = {"id": "vigoroso", "name": "Vigoroso", "category": "Geral", "benefit": "+1 CON e PV por nível",
+                    "slotLevel": 3, "manualBenefits": False}
+        custom = {"id": "faction", "name": "Facção", "category": "Social", "benefit": "Efeito manual"}
         player = actor("hero", type="player", hp={"current": 20, "max": 27}, feats=[feat],
                        factionFeat=custom, specialFeat={**custom, "id": "special"})
         manager = MemoryManager(session())
@@ -213,9 +211,9 @@ class CombatRegressions(unittest.IsolatedAsyncioTestCase):
 
     async def test_phase_survives_persistence_and_broadcast_and_duplicate_command(self):
         boss = actor("boss", hp={"current": 0, "max": 20}, armorClass=20,
-                     activeStanceId="guard", stances=[dict(id="guard", name="Guarda", benefit="", restriction="", maneuver="", acBonus=2)],
-                     conditions=[dict(id="poison", name="Envenenado", appliedAtTurn=0, sourceId="gm", description="", durationTurns=3)],
-                     phases=[dict(name="Fase 2", maxHp=40, armorClass=18, stances=[]), dict(maxHp=60)])
+                     activeStanceId="guard", stances=[{"id": "guard", "name": "Guarda", "benefit": "", "restriction": "", "maneuver": "", "acBonus": 2}],
+                     conditions=[{"id": "poison", "name": "Envenenado", "appliedAtTurn": 0, "sourceId": "gm", "description": "", "durationTurns": 3}],
+                     phases=[{"name": "Fase 2", "maxHp": 40, "armorClass": 18, "stances": []}, {"maxHp": 60}])
         manager = MemoryManager(session(boss))
         engine = GameLogic(manager)
         command = {"type": "GM_ADVANCE_PHASE", "payload": {"combatantId": "boss", "expectedPhaseIndex": 0}}
@@ -311,14 +309,14 @@ class CombatRegressions(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("dead", manager.snapshots[-1]["combatants"])
 
     async def test_phase_without_armor_override_removes_dynamic_stance_bonus(self):
-        boss = actor("boss", armorClass=21, activeStanceId="shot", phases=[{}], stances=[dict(
-            id="shot", name="Queima-Roupa", benefit="", restriction="", maneuver="", acAttribute="Constituição")])
+        boss = actor("boss", armorClass=21, activeStanceId="shot", phases=[{}], stances=[{
+            "id": "shot", "name": "Queima-Roupa", "benefit": "", "restriction": "", "maneuver": "", "acAttribute": "Constituição"}])
         await GMService.advance_phase(session(boss), {"combatantId": "boss"})
         self.assertEqual(boss.armorClass, 18)
 
     async def test_server_computes_stance_armor_and_rejects_incapacitated_actions(self):
-        fighter = actor("fighter", turnActions={"standard": True, "bonus": True, "reaction": True}, stances=[dict(
-            id="shot", name="Queima-Roupa", benefit="", restriction="", maneuver="", acAttribute="Constituição")])
+        fighter = actor("fighter", turnActions={"standard": True, "bonus": True, "reaction": True}, stances=[{
+            "id": "shot", "name": "Queima-Roupa", "benefit": "", "restriction": "", "maneuver": "", "acAttribute": "Constituição"}])
         state = session(fighter)
         with patch("app.managers.connection.manager", MemoryManager(state)):
             await PlayerService.change_stance(state, {"combatantId": "fighter", "stanceId": "shot", "newAC": 999})
