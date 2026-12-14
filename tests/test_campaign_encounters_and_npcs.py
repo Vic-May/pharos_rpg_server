@@ -206,6 +206,7 @@ class CampaignEncountersAndNpcsTests(unittest.TestCase):
             "specialization": {"id": "spec-1", "name": "Guardião"},
             "spells": [{"id": "spell-1", "name": "Chama", "requiredRace": "Elfo"}],
             "phases": [{"name": "Fúria", "maxHp": 20, "weapons": {"melee": weapon}}],
+            "attacksPerAction": 3,
         }
         monster = {
             "name": "Quimera", "count": 2, "hp": 35, "ac": 17, "initiativeBonus": 0,
@@ -244,6 +245,7 @@ class CampaignEncountersAndNpcsTests(unittest.TestCase):
             self.assertEqual(actor.weapons["melee"].name, "Garra")
             self.assertEqual(actor.equipment, "armadura")
             self.assertEqual(actor.actions, "rosnar")
+            self.assertEqual(actor.attacksPerAction, 3)
             self.assertEqual(actor.speed, "9m")
             restored = Combatant.model_validate(actor.model_dump())
             self.assertEqual(restored.specialization["id"], "spec-1")

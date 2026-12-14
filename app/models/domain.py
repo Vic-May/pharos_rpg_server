@@ -157,6 +157,10 @@ class CombatFeat(BaseModel):
     manualBenefits: bool | None = None
 
 
+# Multiataque: no máximo 5 ataques na ação de Ataque.
+MAX_ATTACKS_PER_ACTION = 5
+
+
 class Combatant(BaseModel):
     model_config = {"extra": "ignore"}
 
@@ -210,6 +214,8 @@ class Combatant(BaseModel):
     legendaryActionsMax: int = Field(default=0, ge=0)
     # Criaturas com dois turnos por rodada (o segundo na iniciativa - 10).
     turnsPerRound: int = Field(default=1, ge=1, le=2)
+    # Multiataque: quantos ataques a criatura faz na ação de Ataque.
+    attacksPerAction: int = Field(default=1, ge=1, le=MAX_ATTACKS_PER_ACTION)
     legendaryActionsRemaining: int = Field(default=0, ge=0)
 
 
