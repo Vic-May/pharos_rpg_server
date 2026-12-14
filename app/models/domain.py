@@ -2,8 +2,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-MAX_ATTACKS_PER_ACTION = 5
-
 AttributeName = Literal[
     "Constituição", "Força", "Carisma", "Sabedoria", "Inteligência", "Destreza"
 ]
@@ -157,6 +155,10 @@ class CombatFeat(BaseModel):
     slotLevel: int | None = None
     attributeChoices: list[AttributeName] | None = None
     manualBenefits: bool | None = None
+
+
+# Multiataque: no máximo 5 ataques na ação de Ataque.
+MAX_ATTACKS_PER_ACTION = 5
 
 
 class Combatant(BaseModel):
