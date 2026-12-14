@@ -3,9 +3,9 @@
 import unittest
 from unittest.mock import patch
 
+from app.core.errors import ActionRejected
 from app.models.domain import Combatant
 from app.services.combat_utils import apply_burden_to_turn_actions, burden_block
-from app.core.errors import ActionRejected
 from app.services.player_service import PlayerService
 from tests.test_combat_regressions import MemoryManager, actor, session
 
