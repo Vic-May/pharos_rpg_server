@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from app.models.domain import Combatant
 from app.services.combat_utils import apply_burden_to_turn_actions, burden_block
+from app.core.errors import ActionRejected
 from app.services.player_service import PlayerService
 from tests.test_combat_regressions import MemoryManager, actor, session
 
@@ -59,7 +60,8 @@ class BurdenInSession(unittest.IsolatedAsyncioTestCase):
         goblin = actor("goblin")
         state = session(hero, goblin)
         with patch("app.managers.connection.manager", MemoryManager(state)):
-            await PlayerService.resolve_action(state, resolve("hero", "bonus"))
+            with self.assertRaisesRegex(ActionRejected, "Sobrecarga"):
+                await PlayerService.resolve_action(state, resolve("hero", "bonus"))
             self.assertEqual(goblin.hp.current, 20)
             await PlayerService.resolve_action(state, resolve("hero", "standard"))
             self.assertEqual(goblin.hp.current, 17)
@@ -69,8 +71,9 @@ class BurdenInSession(unittest.IsolatedAsyncioTestCase):
         goblin = actor("goblin")
         state = session(hero, goblin)
         with patch("app.managers.connection.manager", MemoryManager(state)):
-            await PlayerService.resolve_action(state, resolve("hero", "standard"))
-            await PlayerService.resolve_action(state, resolve("hero", "free"))
+            for cost in ("standard", "free"):
+                with self.assertRaisesRegex(ActionRejected, "desmaiado"):
+                    await PlayerService.resolve_action(state, resolve("hero", cost))
         self.assertEqual(goblin.hp.current, 20)
 
     async def test_overloaded_cannot_change_stance(self):

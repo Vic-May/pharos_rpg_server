@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import WebSocketDisconnect
 
+from app.core.errors import ActionRejected
 from app.managers.connection import ConnectionManager
 from app.models.domain import Combatant, CombatSession
 from app.services.engine import GameLogic
@@ -132,7 +133,8 @@ class CombatRegressions(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(getattr(attacker.turnActions, action))
                     self.assertFalse(attacker.turnActions.standard)
                     self.assertTrue(getattr(attacker.turnActions, "bonus" if action == "reaction" else "reaction"))
-                    await PlayerService.resolve_action(state, payload)
+                    with self.assertRaisesRegex(ActionRejected, "já usou"):
+                        await PlayerService.resolve_action(state, payload)
                     self.assertEqual(target.hp.current, 13 if healing else 3)
                     self.assertEqual(attacker.focus.current, 5)
 
@@ -324,7 +326,8 @@ class CombatRegressions(unittest.IsolatedAsyncioTestCase):
             await PlayerService.change_stance(state, {"combatantId": "fighter", "stanceId": None, "newAC": 999})
             self.assertEqual(fighter.armorClass, 18)
             await PlayerService.apply_condition(state, {"combatantId": "fighter", "conditionName": "Incapacitado", "description": ""})
-            await PlayerService.resolve_action(state, {"attackerId": "fighter", "actionName": "Ataque", "costType": "standard", "focusCost": 2})
+            with self.assertRaisesRegex(ActionRejected, "Incapacitado"):
+                await PlayerService.resolve_action(state, {"attackerId": "fighter", "actionName": "Ataque", "costType": "standard", "focusCost": 2})
             self.assertEqual(fighter.focus.current, 7)
 
     async def test_pubsub_delivers_events_in_order_and_cleans_failed_connections(self):

@@ -1,6 +1,8 @@
 import random
 import uuid
+from typing import NoReturn
 
+from app.core.errors import ActionRejected
 from app.core.utils import static_method_log
 from app.models.domain import ActiveCondition, Combatant, CombatSession
 from app.models.events import (
@@ -29,6 +31,8 @@ from app.services.turn_order import (
 
 # Salvaguarda de Morte: d20 + Constituição precisa superar a CD (13 ou mais).
 DEATH_SAVE_DC = 12
+
+ACTION_LABELS = {"standard": "Ação Padrão", "bonus": "Ação Bônus", "reaction": "Reação"}
 
 
 class PlayerService:
@@ -424,35 +428,50 @@ class PlayerService:
         """Processa ataques/curas (single ou multi-target) e dispara evento Delta."""
         data = ResolveActionPayload(**payload)
         attacker = state.combatants.get(data.attackerId)
+
+        def reject(reason: str) -> NoReturn:
+            raise ActionRejected(
+                reason, attacker_id=data.attackerId, action_name=data.actionName
+            )
+
         if not attacker:
-            return
-        if attacker.hp.current <= 0 or any(
-            c.name in {"Incapacitado", "Paralisado", "Atordoado"}
-            for c in attacker.conditions
-        ):
-            return
-        if burden_block(attacker, data.costType):
-            return
+            reject("Combatente não está na sessão.")
+        blocking = next(
+            (
+                c.name
+                for c in attacker.conditions
+                if c.name in {"Incapacitado", "Paralisado", "Atordoado"}
+            ),
+            None,
+        )
+        if attacker.hp.current <= 0:
+            reject(f"{attacker.name} está caído e não pode agir.")
+        if blocking:
+            reject(f"{attacker.name} está {blocking} e não pode agir.")
+        burden = burden_block(attacker, data.costType)
+        if burden:
+            reject(f"{attacker.name} está {burden}.")
 
         # Validação de Economia de Ações
+        no_focus = (
+            f"{attacker.name} não tem Foco para {data.actionName} "
+            f"({data.focusCost} de {attacker.focus.current})."
+        )
         if data.costType == "legendary":
             leg_cost = max(1, data.legendaryCost or 1)
             if attacker.legendaryActionsRemaining < leg_cost:
-                return
+                reject(f"{attacker.name} não tem ações lendárias suficientes.")
             if data.focusCost > attacker.focus.current:
-                state.logs.append(f"{attacker.name} sem foco para {data.actionName}.")
-                return
+                reject(no_focus)
             attacker.legendaryActionsRemaining -= leg_cost
         elif data.costType in ("standard", "bonus", "reaction"):
             if not getattr(attacker.turnActions, data.costType):
-                return
+                reject(f"{attacker.name} já usou a {ACTION_LABELS[data.costType]} neste turno.")
             if data.focusCost > attacker.focus.current:
-                state.logs.append(f"{attacker.name} sem foco para {data.actionName}.")
-                return
+                reject(no_focus)
             setattr(attacker.turnActions, data.costType, False)
         elif data.focusCost > attacker.focus.current:
-            state.logs.append(f"{attacker.name} sem foco para {data.actionName}.")
-            return
+            reject(no_focus)
 
         attacker.focus.current -= data.focusCost
 
