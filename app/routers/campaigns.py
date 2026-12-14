@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import settings
 from app.managers.connection import manager
-from app.models.domain import Combatant, CombatSession
+from app.models.domain import MAX_ATTACKS_PER_ACTION, Combatant, CombatSession
 from app.services.campaign_store import CampaignStore
 from app.services.turn_order import add_to_turn_order, sort_turn_order
 
@@ -557,6 +557,10 @@ async def launch_encounter(
                 legendaryActionsMax=int(snapshot.get("legendaryActionsMax") or m.get("legendaryActionsMax") or 0),
                 legendaryActionsRemaining=int(snapshot.get("legendaryActionsMax") or m.get("legendaryActionsMax") or 0),
                 turnsPerRound=2 if int(snapshot.get("turnsPerRound") or 1) >= 2 else 1,
+                attacksPerAction=min(
+                    MAX_ATTACKS_PER_ACTION,
+                    max(1, int(snapshot.get("attacksPerAction") or 1)),
+                ),
             )
             state.combatants[combatant_id] = combatant
             add_to_turn_order(state, combatant)
