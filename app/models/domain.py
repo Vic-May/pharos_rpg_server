@@ -2,6 +2,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+SaveTiming = Literal["start", "end"]
+
 AttributeName = Literal[
     "Constituição", "Força", "Carisma", "Sabedoria", "Inteligência", "Destreza"
 ]
@@ -87,6 +89,8 @@ class ActiveCondition(BaseModel):
     # Mestre ao aplicar); sem ela, a condição sai pela duração ou pelo Mestre.
     saveAttribute: AttributeName | None = None
     saveDC: int | None = Field(default=None, ge=1, le=40)
+    # Quando a salvaguarda acontece (livro: repetidas no início do turno do afetado).
+    saveTiming: SaveTiming = "start"
     saveAttempted: bool = False
 
 

@@ -21,7 +21,7 @@ class TwoTurnsPerRound(unittest.IsolatedAsyncioTestCase):
         dragon = actor(
             "dragao", initiative=18, turnsPerRound=2,
             conditions=[{"id": "c1", "name": "Cego", "appliedAtTurn": 0, "sourceId": "gm", "description": "", "durationTurns": 2,
-                         "saveAttribute": "Constituição", "saveDC": 10}],
+                         "saveAttribute": "Constituição", "saveDC": 10, "saveTiming": "end"}],
         )
         await self.send("GM_ADD_NPC", {"clientId": "gm-1", **dragon.model_dump()})
 
