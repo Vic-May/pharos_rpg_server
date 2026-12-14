@@ -33,7 +33,7 @@ class ConditionPayload(BaseModel):
     # Salvaguarda para sair (ex.: Raízes Constritoras repete no início do turno).
     saveAttribute: AttributeName | None = None
     saveDC: int | None = Field(default=None, ge=1, le=40)
-    saveTiming: SaveTiming = "end"
+    saveTiming: SaveTiming = "start"
 
 
 class ApplyConditionPayload(BaseModel):
@@ -48,7 +48,7 @@ class ApplyConditionPayload(BaseModel):
     # Salvaguarda para sair da condição no início ou no fim do próprio turno.
     saveAttribute: AttributeName | None = None
     saveDC: int | None = Field(default=None, ge=1, le=40)
-    saveTiming: SaveTiming = "end"
+    saveTiming: SaveTiming = "start"
 
 
 class ConditionSavePayload(BaseModel):

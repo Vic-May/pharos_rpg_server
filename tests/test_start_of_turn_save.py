@@ -51,15 +51,16 @@ class StartOfTurnSave(unittest.IsolatedAsyncioTestCase):
         condition = (await self.state()).combatants["goblin"].conditions[0]
         self.assertEqual((condition.saveAttribute, condition.saveDC, condition.saveTiming), ("Força", 13, "start"))
 
-    async def test_apply_condition_defaults_to_end_of_turn(self):
+    async def test_apply_condition_defaults_to_start_of_turn(self):
+        # Livro: salvaguardas repetidas de condição rodam no início do turno do afetado.
         await self.send(
             "APPLY_CONDITION",
             {"clientId": "gm-1", "combatantId": "goblin", "conditionName": "Cego", "description": "",
              "saveAttribute": "Constituição", "saveDC": 12},
         )
         s = await self.state()
-        self.assertEqual(s.combatants["goblin"].conditions[0].saveTiming, "end")
-        self.assertTrue(any("no fim do turno" in line for line in s.logs))
+        self.assertEqual(s.combatants["goblin"].conditions[0].saveTiming, "start")
+        self.assertTrue(any("no início do turno" in line for line in s.logs))
 
     async def test_start_save_on_the_creature_turn(self):
         await self.send(
