@@ -31,6 +31,11 @@ from app.services.turn_order import (
 DEATH_SAVE_DC = 12
 
 
+def save_moment(condition: ActiveCondition) -> str:
+    """"início" ou "fim": quando a salvaguarda para sair acontece."""
+    return "início" if condition.saveTiming == "start" else "fim"
+
+
 class PlayerService:
     @staticmethod
     def _sync_sheet(existing: Combatant, incoming: Combatant):
@@ -651,6 +656,9 @@ class PlayerService:
                 durationTurns=cp.durationTurns,
                 sourceId=attacker.id,
                 description=cp.description,
+                saveAttribute=cp.saveAttribute if cp.saveDC else None,
+                saveDC=cp.saveDC if cp.saveAttribute else None,
+                saveTiming=cp.saveTiming,
             )
             target.conditions.append(condition)
             if target.id not in updated_targets:
@@ -742,6 +750,7 @@ class PlayerService:
             description=data.description,
             saveAttribute=data.saveAttribute if data.saveDC else None,
             saveDC=data.saveDC if data.saveAttribute else None,
+            saveTiming=data.saveTiming,
         )
         combatant.conditions.append(condition)
 
@@ -749,7 +758,8 @@ class PlayerService:
             f" por {data.durationTurns} turnos" if data.durationTurns else ""
         )
         save_text = (
-            f" (salvaguarda de {condition.saveAttribute} CD {condition.saveDC} no fim do turno)"
+            f" (salvaguarda de {condition.saveAttribute} CD {condition.saveDC}"
+            f" no {save_moment(condition)} do turno)"
             if condition.saveDC
             else ""
         )
@@ -774,7 +784,7 @@ class PlayerService:
     @staticmethod
     @static_method_log
     async def condition_save(state: CombatSession, payload: dict):
-        """Salvaguarda no fim do turno: passou, a condição sai."""
+        """Salvaguarda no início ou no fim do turno: passou, a condição sai."""
         data = ConditionSavePayload(**payload)
         if not 0 <= state.turn_index < len(state.turn_order) or (
             actor_id(state.turn_order[state.turn_index]) != data.combatantId
@@ -783,14 +793,18 @@ class PlayerService:
         combatant = state.combatants.get(data.combatantId)
         if combatant is None:
             return
-        # Com dois turnos por rodada, a salvaguarda fica para o último.
-        if turn_number(state.turn_order[state.turn_index]) < combatant.turnsPerRound:
-            raise ValueError("A salvaguarda da condição fica para o último turno da rodada.")
         condition = next(
             (c for c in combatant.conditions if c.id == data.conditionId), None
         )
         if not condition or condition.saveDC is None or condition.saveAttribute is None or condition.saveAttempted:
             return
+        # Com dois turnos por rodada, a salvaguarda do início fica para o
+        # primeiro turno e a do fim para o último.
+        turn = turn_number(state.turn_order[state.turn_index])
+        if condition.saveTiming == "start" and turn != 1:
+            raise ValueError("A salvaguarda desta condição é no primeiro turno da rodada.")
+        if condition.saveTiming == "end" and turn < combatant.turnsPerRound:
+            raise ValueError("A salvaguarda da condição fica para o último turno da rodada.")
         save = resolve_saving_throw(
             combatant, condition.saveAttribute, condition.saveDC, data.roll or 1,
         )
