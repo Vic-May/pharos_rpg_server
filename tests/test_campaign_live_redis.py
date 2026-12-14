@@ -232,6 +232,30 @@ class CampaignLiveRedisTests(unittest.TestCase):
                     f"user:{self.store.user_for_token(player)['id']}",
                 )
                 self.assertIn("hero", gm_socket.receive_json()["combatants"])
+                # Ação recusada pelas regras: só quem enviou recebe o motivo.
+                player_socket.send_json(
+                    {
+                        "type": "RESOLVE_ACTION",
+                        "payload": {
+                            "attackerId": "hero",
+                            "actionName": "Bola de Fogo",
+                            "costType": "standard",
+                            "focusCost": 9,
+                        },
+                    }
+                )
+                self.assertEqual(
+                    player_socket.receive_json(),
+                    {
+                        "type": "ACTION_REJECTED",
+                        "payload": {
+                            "eventType": "RESOLVE_ACTION",
+                            "attackerId": "hero",
+                            "actionName": "Bola de Fogo",
+                            "reason": "Hero não tem Foco para Bola de Fogo (9 de 5).",
+                        },
+                    },
+                )
                 player_socket.send_json(
                     {"type": "GM_CONNECT", "payload": {"clientId": "forged-gm"}}
                 )

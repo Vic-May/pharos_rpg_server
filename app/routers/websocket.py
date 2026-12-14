@@ -4,6 +4,7 @@ import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from app.core.errors import ActionRejected
 from app.core.rooms import canonical_campaign_room
 from app.managers.connection import manager
 from app.routers.campaigns import get_campaign_store
@@ -35,7 +36,7 @@ async def authenticate_campaign(websocket: WebSocket, campaign_id: str):
             raise ValueError("Token inválido")
         store = get_campaign_store()
         member = store.combat_member(token, campaign_id)
-    except (ValueError, json.JSONDecodeError, CampaignError, asyncio.TimeoutError, WebSocketDisconnect):
+    except (TimeoutError, ValueError, json.JSONDecodeError, CampaignError, WebSocketDisconnect):
         await websocket.close(code=1008)
         return None
     identity = {"authenticated": True, "role": member["role"],
@@ -61,7 +62,7 @@ async def _send_initial_snapshot(websocket: WebSocket, room: str) -> None:
         return
     try:
         state = await get_state(room)
-    except Exception:
+    except Exception:  # noqa: BLE001 - sem snapshot inicial, a conexão segue.
         return
     if state is not None:
         await websocket.send_json({"type": "STATE_SNAPSHOT", **state.model_dump()})
@@ -131,11 +132,16 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 
                 try:
                     await game_logic.handle_message(room, data_json, identity)
+                except ActionRejected as e:
+                    # Só quem enviou recebe o motivo; o estado não muda.
+                    await websocket.send_json(
+                        {'type': 'ACTION_REJECTED', 'payload': e.payload(data_json.get('type'))}
+                    )
                 except ValueError as e:
                     await websocket.send_json({'error': str(e)})
             except json.JSONDecodeError:
                 await websocket.send_json({'error': 'Formato JSON invalido'})
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - um comando com erro não derruba a conexão.
                 print(f'Erro ao processar logica: {e}')
                 await websocket.send_json(
                     {'error': 'Erro interno ao processar comando'}
