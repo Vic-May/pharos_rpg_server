@@ -228,6 +228,9 @@ class Combatant(BaseModel):
 class CombatSession(BaseModel):
     session_id: str
     turn_index: int = 0
+    # Alguém já agiu ou encerrou um turno neste combate. Antes disso, o turno
+    # fica sempre com a maior iniciativa, mesmo que combatentes entrem depois.
+    combatStarted: bool = False
     # A ordem dos IDs define a iniciativa
     turn_order: list[str]
     # Mapa de ID -> Combatant

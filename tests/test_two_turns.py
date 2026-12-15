@@ -14,6 +14,7 @@ class TwoTurnsPerRound(unittest.IsolatedAsyncioTestCase):
         # Ordem: dragão (18), heroi (12), dragão::2 (8), goblin (5).
         state = session(actor("heroi", type="player", initiative=12), actor("goblin", initiative=5))
         state.turn_index = 0
+        state.combatStarted = True  # combate em andamento
         self.manager = MemoryManager(state)
         self.engine = GameLogic(self.manager)
         self.gm = {"client_id": None, "role": None, "player_id": None}

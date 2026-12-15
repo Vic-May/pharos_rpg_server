@@ -16,6 +16,7 @@ class GMSession(unittest.IsolatedAsyncioTestCase):
 
         state = session(actor("a", initiative=18), actor("b", initiative=12), actor("c", initiative=5))
         state.turn_index = 1  # turno de "b"
+        state.combatStarted = True  # combate em andamento
         self.manager = MemoryManager(state)
         self.engine = GameLogic(self.manager)
         self.gm = {"client_id": None, "role": None, "player_id": None}

@@ -37,14 +37,20 @@ def _initiative(state: CombatSession, entry: str) -> float:
 
 
 def sort_turn_order(state: CombatSession) -> None:
-    """Ordena por iniciativa (maior primeiro) sem mudar de quem é o turno."""
+    """
+    Ordena por iniciativa (maior primeiro). Com o combate em andamento, o turno
+    continua com quem está ativo; antes de ele começar, fica com a maior
+    iniciativa (quem entrar depois com iniciativa maior começa).
+    """
     active = (
         state.turn_order[state.turn_index]
         if 0 <= state.turn_index < len(state.turn_order)
         else None
     )
     state.turn_order.sort(key=lambda entry: _initiative(state, entry), reverse=True)
-    if active in state.turn_order:
+    if not state.combatStarted:
+        state.turn_index = 0
+    elif active in state.turn_order:
         state.turn_index = state.turn_order.index(active)
 
 

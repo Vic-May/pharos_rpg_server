@@ -319,6 +319,7 @@ class PlayerService:
         """Avança turno e dispara evento Delta."""
         if not state.turn_order:
             return
+        state.combatStarted = True
 
         from app.managers.connection import manager
 
@@ -530,6 +531,9 @@ class PlayerService:
             )
 
         from app.managers.connection import manager
+
+        # Alguém agiu: a ordem passa a manter o turno de quem está ativo.
+        state.combatStarted = True
 
         # ═══════════════════════════════════════════════════════
         # MULTI-TARGET: Processa lista de alvos individuais
