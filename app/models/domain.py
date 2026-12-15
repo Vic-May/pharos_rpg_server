@@ -1,3 +1,4 @@
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -239,3 +240,21 @@ class CombatSession(BaseModel):
     last_event: dict | None = None
     gmClientId: str | None = None
     combatantOwners: dict[str, str] = Field(default_factory=dict)
+
+    @classmethod
+    def load_json(cls, raw: str | bytes) -> "CombatSession":
+        """
+        Lê o estado salvo no Redis. Snapshots de antes do `combatStarted` não
+        têm o campo; para não mover o turno de um combate em andamento, a
+        sessão conta como iniciada se já houver um NPC na ordem. Só com
+        jogadores (antes de o mestre pôr inimigos, ou depois de um END_COMBAT
+        antigo), conta como não iniciada e começa pela maior iniciativa.
+        """
+        data = json.loads(raw)
+        if isinstance(data, dict) and "combatStarted" not in data:
+            combatants = data.get("combatants") or {}
+            data["combatStarted"] = any(
+                (combatants.get(entry.split("::")[0]) or {}).get("type") == "npc"
+                for entry in data.get("turn_order") or []
+            )
+        return cls.model_validate(data)
