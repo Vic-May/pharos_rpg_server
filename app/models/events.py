@@ -88,6 +88,9 @@ class ResolveActionPayload(BaseModel):
     # CONDIÇÕES a aplicar nos alvos
     appliedConditions: list[ConditionPayload] | None = None
 
+    # Jogada de ataque (o Desequilibrado do atacante sai depois dela).
+    isAttack: bool = False
+
 
 # --- SISTEMA DE SALVAGUARDA (SAVING THROWS) ---
 

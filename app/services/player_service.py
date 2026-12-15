@@ -32,6 +32,9 @@ from app.services.turn_order import (
 # Salvaguarda de Morte: d20 + Constituição precisa superar a CD (13 ou mais).
 DEATH_SAVE_DC = 12
 
+# Envenenado: dano de veneno no início do turno.
+POISON_DIE = 4
+
 ACTION_LABELS = {"standard": "Ação Padrão", "bonus": "Ação Bônus", "reaction": "Reação"}
 
 
@@ -387,6 +390,20 @@ class PlayerService:
                     continue
             remaining_conditions.append(cond)
 
+        # Envenenado (livro 15/12): 1d4 de veneno no início do turno (uma vez
+        # por rodada); a salvaguarda de CON para sair é a da própria condição.
+        poison_log = None
+        if turn_of_round == 1 and any(c.name == "Envenenado" for c in remaining_conditions):
+            poison = random.randint(1, POISON_DIE)
+            next_actor.hp.current = max(0, next_actor.hp.current - poison)
+            poison_log = f"☠️ {next_actor.name} sofreu {poison} de dano de veneno (Envenenado)."
+            state.logs.append(poison_log)
+            await manager.broadcast_event(
+                state.session_id,
+                "HP_UPDATE",
+                {"combatantId": next_id, "newHp": next_actor.hp.current, "log": poison_log},
+            )
+
         if any(
             c.name in {"Incapacitado", "Paralisado", "Atordoado"}
             for c in remaining_conditions
@@ -479,6 +496,24 @@ class PlayerService:
             reject(no_focus)
 
         attacker.focus.current -= data.focusCost
+
+        # Desequilibrado: Desvantagem só na próxima jogada de ataque; depois sai.
+        if data.isAttack and any(c.name == "Desequilibrado" for c in attacker.conditions):
+            attacker.conditions = [c for c in attacker.conditions if c.name != "Desequilibrado"]
+            balance_log = f"⚖️ {attacker.name} recuperou o equilíbrio."
+            state.logs.append(balance_log)
+            from app.managers.connection import manager as _manager
+
+            await _manager.broadcast_event(
+                state.session_id,
+                "CONDITION_UPDATE",
+                {
+                    "combatantId": attacker.id,
+                    "conditions": [c.model_dump() for c in attacker.conditions],
+                    "expired": ["Desequilibrado"],
+                    "log": balance_log,
+                },
+            )
 
         from app.managers.connection import manager
 
