@@ -235,6 +235,13 @@ class TravelCheckPayload(BaseModel):
     total: int = Field(ge=-20, le=60)
     rolls: list[int] = Field(default_factory=list, max_length=2)
     bonus: int = Field(default=0, ge=-20, le=40)
+    # Partes do bônus, para o histórico mostrar a conta (apps antigos não mandam).
+    attribute: AttributeName | None = None
+    attributeBonus: int | None = Field(default=None, ge=-10, le=20)
+    skillBonus: int | None = Field(default=None, ge=0, le=20)
+    # d20 tirado na mesa e digitado pelo jogador.
+    tableRoll: bool = False
+    disadvantage: bool = False
     autoFail: bool = False
     dexterity: int = Field(default=0, ge=-10, le=20)
     cookChoice: Literal["focus", "rations"] | None = None

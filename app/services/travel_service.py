@@ -198,6 +198,29 @@ def _pay_week(
             setattr(mails[cid], PET_SHARE_FIELD[field], SupplyShare(need=pets[cid], fromPool=paid[cid] - own_paid))
 
 
+def _signed(value: int) -> str:
+    return f"+{value}" if value >= 0 else str(value)
+
+
+def _check_text(data: TravelCheckPayload) -> str:
+    """Conta do teste para o histórico: d20 + atributo + perícia = total."""
+    if data.autoFail:
+        return f"{data.label}: falha automática"
+    kept = min(data.rolls) if data.rolls else data.total - data.bonus
+    die = f"d20 {kept}"
+    if data.tableRoll:
+        die += " (mesa)"
+    elif len(data.rolls) == 2:
+        die += f" (Desvantagem: {data.rolls[0]} e {data.rolls[1]})"
+    if data.attribute is not None and data.attributeBonus is not None:
+        parts = [f"{data.attribute} {_signed(data.attributeBonus)}"]
+        if data.skillBonus is not None:
+            parts.append(f"{data.label} {_signed(data.skillBonus)}")
+    else:
+        parts = [f"bônus {_signed(data.bonus)}"]
+    return f"{data.label}: {die} + {' + '.join(parts)} = {data.total}"
+
+
 class TravelService:
     @staticmethod
     @static_method_log
@@ -262,8 +285,7 @@ class TravelService:
             passed=False if data.autoFail else None,
         )
         state.logs.append(
-            f"🎲 {combatant.name} ({POSITION_LABELS[position]}): {data.label} = {data.total}"
-            + (" (falha automática)" if data.autoFail else "")
+            f"🎲 {combatant.name} ({POSITION_LABELS[position]}): {_check_text(data)}"
         )
 
     @staticmethod

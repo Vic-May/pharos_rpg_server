@@ -146,6 +146,28 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
         await self.send("GM_TRAVEL_VERDICT", {"combatantId": "ana", "passed": True}, self.gm)
         self.assertTrue((await self.state()).travel.checks["ana"].passed)
 
+    async def test_history_shows_the_roll_attribute_and_skill(self):
+        await self.as_player("ana", "SET_TRAVEL_POSITION", position="scout")
+        await self.as_player("ana", "TRAVEL_CHECK", label="Percepção", total=8, rolls=[5], bonus=3,
+                             attribute="Sabedoria", attributeBonus=1, skillBonus=2)
+        await self.as_player("bia", "SET_TRAVEL_POSITION", position="hunter")
+        await self.as_player("bia", "TRAVEL_CHECK", label="Sobrevivência", total=6, rolls=[14, 4], bonus=2,
+                             attribute="Sabedoria", attributeBonus=-2, skillBonus=4, disadvantage=True)
+        logs = (await self.state()).logs
+        self.assertIn("🎲 ana (Batedor): Percepção: d20 5 + Sabedoria +1 + Percepção +2 = 8", logs)
+        self.assertIn(
+            "🎲 bia (Caçador): Sobrevivência: d20 4 (Desvantagem: 14 e 4) + Sabedoria -2 + Sobrevivência +4 = 6", logs)
+
+    async def test_history_for_table_rolls_attribute_checks_and_old_apps(self):
+        await self.as_player("ana", "SET_TRAVEL_POSITION", position="quartermaster")
+        await self.as_player("ana", "TRAVEL_CHECK", label="Sabedoria", total=13, rolls=[12], bonus=1,
+                             attribute="Sabedoria", attributeBonus=1, tableRoll=True)
+        await self.as_player("bia", "SET_TRAVEL_POSITION", position="scout")
+        await self.as_player("bia", "TRAVEL_CHECK", label="Percepção", total=9, rolls=[6], bonus=3)
+        logs = (await self.state()).logs
+        self.assertIn("🎲 ana (Mestre-de-Quartéis): Sabedoria: d20 12 (mesa) + Sabedoria +1 = 13", logs)
+        self.assertIn("🎲 bia (Batedor): Percepção: d20 6 + bônus +3 = 9", logs)
+
     async def test_auto_fail_cannot_be_overturned_and_changing_position_drops_the_check(self):
         await self.check("ana", "hunter", autoFail=True)
         await self.send("GM_TRAVEL_VERDICT", {"combatantId": "ana", "passed": True}, self.gm)
