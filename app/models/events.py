@@ -278,6 +278,8 @@ class TravelPoolJoinPayload(BaseModel):
     petWater: int = Field(default=0, ge=0, le=99)
     # Água da semana do jogador (0 com Aquam); ausente: mantém a anterior.
     waterNeed: int | None = Field(default=None, ge=0, le=99)
+    # Viagem em que o depósito foi feito: noutra viagem, ele volta para a mochila.
+    travelId: str | None = Field(default=None, max_length=64)
     # Identifica o depósito para o app poder reenviar sem contar duas vezes.
     requestId: str | None = Field(default=None, max_length=64)
 

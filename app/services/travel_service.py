@@ -422,8 +422,10 @@ class TravelService:
                 return
             state.travelRequests.append(data.requestId)
             del state.travelRequests[:-REQUEST_LIMIT]
-        if travel is None or combatant is None or combatant.type != "player":
-            # O app já tirou da mochila: devolve, para nada se perder.
+        other_travel = data.travelId is not None and (travel is None or travel.id != data.travelId)
+        if travel is None or combatant is None or combatant.type != "player" or other_travel:
+            # O app já tirou da mochila: devolve, para nada se perder (também
+            # um depósito antigo que chega depois de outra viagem começar).
             if data.rations or data.water or data.requestId:
                 _post(state, data.combatantId, TravelMail(
                     id=uuid4().hex, kind="payout", travelId=travel.id if travel else "",
@@ -442,9 +444,11 @@ class TravelService:
             _post(state, data.combatantId, TravelMail(
                 id=uuid4().hex, kind="receipt", travelId=travel.id, requestId=data.requestId,
             ))
-        state.logs.append(
-            f"🎒 {combatant.name} pôs no pool {data.rations} ração(ões) e {data.water} água(s)."
-        )
+        # Sem nada depositado é só a atualização do consumo (pet, Aquam).
+        if data.rations or data.water:
+            state.logs.append(
+                f"🎒 {combatant.name} pôs no pool {data.rations} ração(ões) e {data.water} água(s)."
+            )
 
     @staticmethod
     def remove_member(state: CombatSession, combatant_id: str) -> None:

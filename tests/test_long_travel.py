@@ -254,6 +254,29 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
         await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=1)
         self.assertEqual((await self.state()).travel.pool["ana"].waterNeed, 0)
 
+    async def test_deposit_from_another_travel_is_given_back(self):
+        old_travel = (await self.state()).travel.id
+        await self.send("GM_END_TRAVEL", None, self.gm)
+        await self.send("GM_START_TRAVEL", None, self.gm)
+        # O depósito pendente da viagem antiga chega depois: volta para a mochila.
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=4, water=2, requestId="dep-old", travelId=old_travel)
+        state = await self.state()
+        self.assertNotIn("ana", state.travel.pool)
+        payout = [m for m in state.travelMail["ana"] if m.kind == "payout"][-1]
+        self.assertEqual((payout.requestId, payout.payoutRations, payout.payoutWater), ("dep-old", 4, 2))
+        # Na viagem certa, entra no pool.
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=3, water=1, requestId="dep-new", travelId=state.travel.id)
+        self.assertAlmostEqual((await self.state()).travel.pool["ana"].rations, 3)
+
+    async def test_needs_only_update_is_quiet(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=5, water=5)
+        logs_before = len((await self.state()).logs)
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=0, water=0, petRations=5, petWater=5, waterNeed=0)
+        state = await self.state()
+        member = state.travel.pool["ana"]
+        self.assertEqual((member.petRations, member.petWater, member.waterNeed, member.rations), (5, 5, 0, 5))
+        self.assertEqual(len(state.logs), logs_before, "só o consumo mudou: nada no histórico")
+
     async def test_unjudged_checks_have_no_effect(self):
         await self.check("caio", "hunter")
         await self.end_week()
