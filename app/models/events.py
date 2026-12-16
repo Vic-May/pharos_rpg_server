@@ -222,6 +222,18 @@ class AdvanceTravelWeekPayload(BaseModel):
     """Mestre encerra a semana atual; o número esperado evita cliques repetidos."""
 
     expectedWeek: int = Field(ge=1)
+    # Encerrar com posição obrigatória vazia pede a permissão explícita do Mestre.
+    allowEmpty: bool = False
+
+
+class GmTravelCheckPayload(BaseModel):
+    """Mestre registra o teste de um NPC numa posição: o total e, se quiser, os dados do efeito."""
+
+    combatantId: str
+    label: str = Field(default="Teste", max_length=40)
+    total: int = Field(ge=-20, le=60)
+    tableDice: list[int] = Field(default_factory=list, max_length=2)
+    cookChoice: Literal["focus", "rations"] | None = None
 
 
 MAIL_ACK_LIMIT = 50

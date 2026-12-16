@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import patch
 
-from app.services.engine import GameLogic
+from app.services.engine import AuthorizationError, GameLogic
 from tests.test_combat_regressions import MemoryManager, actor, session
 
 
@@ -33,9 +33,9 @@ class LongTravel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((travel.week, travel.positions), (1, {}))
         travel_id = travel.id
 
-        await self.send("GM_ADVANCE_TRAVEL_WEEK", {"expectedWeek": 1}, self.gm)
+        await self.send("GM_ADVANCE_TRAVEL_WEEK", {"expectedWeek": 1, "allowEmpty": True}, self.gm)
         # Clique repetido com a semana antiga não pula outra semana.
-        await self.send("GM_ADVANCE_TRAVEL_WEEK", {"expectedWeek": 1}, self.gm)
+        await self.send("GM_ADVANCE_TRAVEL_WEEK", {"expectedWeek": 1, "allowEmpty": True}, self.gm)
         travel = await self.travel()
         self.assertEqual((travel.id, travel.week), (travel_id, 2))
 
@@ -130,7 +130,7 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
     async def end_week(self, *dice):
         week = (await self.state()).travel.week
         with patch("app.services.travel_service.roll", side_effect=list(dice)):
-            await self.send("GM_ADVANCE_TRAVEL_WEEK", {"expectedWeek": week}, self.gm)
+            await self.send("GM_ADVANCE_TRAVEL_WEEK", {"expectedWeek": week, "allowEmpty": True}, self.gm)
 
     async def check(self, name, position, total=15, **extra):
         await self.as_player(name, "SET_TRAVEL_POSITION", position=position)
@@ -349,3 +349,98 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
         payouts = [m for m in (await self.state()).travelMail["ana"] if m.kind == "payout"]
         self.assertEqual(len(payouts), 1, "só a devolução do fim da viagem")
         self.assertEqual(payouts[0].payoutRations, 4)
+
+
+class TravelNpcsAndEmptyPositions(unittest.IsolatedAsyncioTestCase):
+    """NPCs nas posições (o Mestre registra o teste) e posições vazias só com permissão."""
+
+    async def asyncSetUp(self):
+        state = session(player("ana"), player("bia"), actor("guia"), actor("cacador"))
+        state.combatants["cacador"].attributes["Destreza"] = state.combatants["cacador"].attributes["Constituição"].model_copy(
+            update={"name": "Destreza", "modifier": 1})
+        self.manager = MemoryManager(state)
+        self.engine = GameLogic(self.manager)
+        self.gm = {"client_id": None, "role": None, "player_id": None}
+        await self.send("GM_CONNECT", {"clientId": "gm-1"}, self.gm)
+        self.ids = {}
+        for name in ("ana", "bia"):
+            identity = {"client_id": None, "role": None, "player_id": None}
+            await self.send("JOIN_SESSION", {"clientId": f"c-{name}", "combatant": player(name).model_dump()}, identity)
+            self.ids[name] = identity
+        await self.send("GM_START_TRAVEL", None, self.gm)
+
+    async def send(self, kind, payload=None, identity=None):
+        await self.engine.handle_message("room", {"type": kind, "payload": payload}, identity)
+
+    async def as_gm(self, kind, **payload):
+        await self.send(kind, {"clientId": "gm-1", **payload}, self.gm)
+
+    async def state(self):
+        return await self.manager.get_state("room")
+
+    async def as_player(self, name, kind, **payload):
+        await self.send(kind, {"clientId": f"c-{name}", "combatantId": name, **payload}, self.ids[name])
+
+    async def week_mail(self, name):
+        return [m for m in (await self.state()).travelMail.get(name, []) if m.kind == "week"][-1]
+
+    async def fill_with_npcs(self):
+        await self.as_gm("GM_SET_TRAVEL_POSITION", combatantId="guia", position="navigator")
+        await self.as_gm("GM_SET_TRAVEL_POSITION", combatantId="cacador", position="hunter")
+        await self.as_player("ana", "SET_TRAVEL_POSITION", position="scout")
+        await self.as_player("bia", "SET_TRAVEL_POSITION", position="quartermaster")
+
+    async def test_gm_puts_npcs_in_positions_and_players_cannot(self):
+        with self.assertRaises(AuthorizationError):
+            await self.as_player("ana", "SET_TRAVEL_POSITION", combatantId="guia", position="scout")
+        self.assertNotIn("guia", (await self.state()).travel.positions)
+        await self.fill_with_npcs()
+        positions = (await self.state()).travel.positions
+        self.assertEqual((positions["guia"], positions["cacador"]), ("navigator", "hunter"))
+        # O comando do Mestre não mexe na posição de jogadores.
+        await self.as_gm("GM_SET_TRAVEL_POSITION", combatantId="ana", position="cook")
+        self.assertEqual((await self.state()).travel.positions["ana"], "scout")
+        with self.assertRaises(AuthorizationError):
+            await self.as_player("ana", "GM_SET_TRAVEL_POSITION", position="cook")
+
+    async def test_empty_required_position_needs_explicit_permission(self):
+        await self.as_player("ana", "SET_TRAVEL_POSITION", position="scout")
+        with self.assertRaisesRegex(ValueError, "Posições vazias: Navegador, Caçador, Mestre-de-Quartéis"):
+            await self.as_gm("GM_ADVANCE_TRAVEL_WEEK", expectedWeek=1)
+        self.assertEqual((await self.state()).travel.week, 1)
+        await self.as_gm("GM_ADVANCE_TRAVEL_WEEK", expectedWeek=1, allowEmpty=True)
+        state = await self.state()
+        self.assertEqual(state.travel.week, 2)
+        self.assertTrue(any("sem Navegador, Caçador, Mestre-de-Quartéis" in line for line in state.logs))
+        # Com todas as obrigatórias preenchidas (o Cozinheiro é opcional), não pede nada.
+        await self.fill_with_npcs()
+        await self.as_gm("GM_ADVANCE_TRAVEL_WEEK", expectedWeek=2)
+        self.assertEqual((await self.state()).travel.week, 3)
+
+    async def test_npc_hunt_and_savings_go_to_the_pool(self):
+        await self.fill_with_npcs()
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=0, water=10)
+        await self.as_gm("GM_TRAVEL_CHECK", combatantId="cacador", label="Sobrevivência", total=14, tableDice=[5, 4])
+        await self.as_gm("GM_TRAVEL_VERDICT", combatantId="cacador", passed=True)
+        await self.as_gm("GM_ADVANCE_TRAVEL_WEEK", expectedWeek=1)
+        state = await self.state()
+        ana = await self.week_mail("ana")
+        # 5 + 4 + Destreza 1 = 10 rações para o pool; a Ana come 5 delas.
+        self.assertEqual(ana.rations.fromPool, 5)
+        self.assertAlmostEqual(state.travel.pool["ana"].rations, 5)
+        self.assertTrue(any("cacador caçou 10 ração(ões) para o grupo (5 + 4)" in line for line in state.logs))
+        self.assertTrue(any("(pelo Mestre)" in line for line in state.logs))
+
+    async def test_without_pool_npc_hunt_and_savings_are_split_between_players(self):
+        await self.fill_with_npcs()
+        await self.as_gm("GM_SET_TRAVEL_POSITION", combatantId="guia", position="quartermaster")
+        await self.as_player("bia", "SET_TRAVEL_POSITION", position="navigator")
+        await self.as_gm("GM_TRAVEL_CHECK", combatantId="cacador", label="Sobrevivência", total=5, tableDice=[3, 3])
+        await self.as_gm("GM_TRAVEL_VERDICT", combatantId="cacador", passed=False)
+        await self.as_gm("GM_TRAVEL_CHECK", combatantId="guia", label="Ofício", total=15, tableDice=[3])
+        await self.as_gm("GM_TRAVEL_VERDICT", combatantId="guia", passed=True)
+        await self.as_gm("GM_ADVANCE_TRAVEL_WEEK", expectedWeek=1)
+        ana, bia = await self.week_mail("ana"), await self.week_mail("bia")
+        # Falhou: metade de 3 + 3 + 1 = 3 rações, divididas (2 e 1); 3 poupadas, divididas (2 e 1).
+        self.assertEqual((ana.rationsGained, bia.rationsGained), (2, 1))
+        self.assertEqual((ana.rations.need, bia.rations.need), (3, 4))

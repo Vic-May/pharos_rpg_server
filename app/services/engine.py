@@ -42,6 +42,8 @@ GM_EVENTS = {
     "GM_ADVANCE_TRAVEL_WEEK",
     "GM_END_TRAVEL",
     "GM_TRAVEL_VERDICT",
+    "GM_SET_TRAVEL_POSITION",
+    "GM_TRAVEL_CHECK",
 }
 
 
@@ -310,6 +312,10 @@ class GameLogic:
                     await TravelService.set_position(state, payload)
                 case "TRAVEL_CHECK":
                     await TravelService.report_check(state, payload)
+                case "GM_SET_TRAVEL_POSITION":
+                    await TravelService.gm_set_position(state, payload)
+                case "GM_TRAVEL_CHECK":
+                    await TravelService.gm_report_check(state, payload)
                 case "GM_TRAVEL_VERDICT":
                     await TravelService.set_verdict(state, payload)
                 case "TRAVEL_POOL_JOIN":
@@ -354,6 +360,8 @@ class GameLogic:
                     "SET_TRAVEL_POSITION",
                     "TRAVEL_CHECK",
                     "GM_TRAVEL_VERDICT",
+                    "GM_SET_TRAVEL_POSITION",
+                    "GM_TRAVEL_CHECK",
                     "TRAVEL_POOL_JOIN",
                     "TRAVEL_POOL_LEAVE",
                     "TRAVEL_MAIL_ACK",

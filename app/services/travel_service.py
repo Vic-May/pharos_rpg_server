@@ -31,6 +31,7 @@ from app.models.domain import (
 )
 from app.models.events import (
     AdvanceTravelWeekPayload,
+    GmTravelCheckPayload,
     SetTravelPositionPayload,
     TravelCheckPayload,
     TravelMailAckPayload,
@@ -46,6 +47,9 @@ POSITION_LABELS = {
     "quartermaster": "Mestre-de-Quartéis",
     "cook": "Cozinheiro",
 }
+
+# Posições sem as quais a semana anda às cegas; a do Cozinheiro é opcional.
+REQUIRED_POSITIONS = ("navigator", "hunter", "scout", "quartermaster")
 
 RATIONS_PER_WEEK = 5
 WATER_PER_WEEK = 5
@@ -133,6 +137,27 @@ def _leave(state: CombatSession, travel: TravelState, combatant_id: str) -> None
     )
 
 
+def _assign(
+    state: CombatSession, travel: TravelState, cid: str, name: str, position: str | None,
+) -> None:
+    """Põe ou tira alguém de uma posição; trocar descarta o teste da semana."""
+    if travel.positions.get(cid) == position:
+        return
+    travel.checks.pop(cid, None)
+    if position is None:
+        travel.positions.pop(cid, None)
+        state.logs.append(f"{name} deixou a Posição de Viagem.")
+        return
+    travel.positions[cid] = position
+    state.logs.append(f"🧭 {name} assumiu a posição de {POSITION_LABELS[position]}.")
+
+
+def empty_positions(travel: TravelState) -> list[str]:
+    """Posições obrigatórias sem ninguém (jogador ou NPC)."""
+    taken = set(travel.positions.values())
+    return [p for p in REQUIRED_POSITIONS if p not in taken]
+
+
 def _table_dice(check: TravelCheck, count: int, sides: int) -> list[int] | None:
     """Os dados que o jogador tirou na mesa, se vieram certos; senão, None."""
     dice = check.tableDice
@@ -141,13 +166,42 @@ def _table_dice(check: TravelCheck, count: int, sides: int) -> list[int] | None:
     return None
 
 
-def _resolve_checks(travel: TravelState, mails: dict[str, TravelMail]) -> int:
+def _share_equally(amount: int, keys: list[str]) -> dict[str, int]:
+    """Divide um total inteiro igualmente; o resto vai para os primeiros."""
+    if not keys:
+        return {}
+    base, extra = divmod(amount, len(keys))
+    return {key: base + (1 if index < extra else 0) for index, key in enumerate(sorted(keys))}
+
+
+def _resolve_checks(
+    travel: TravelState, mails: dict[str, TravelMail], notes: list[str] | None = None,
+    names: dict[str, str] | None = None,
+) -> int:
     """Caça e economia dos testes julgados. Devolve a economia que vale para o pool."""
     hunted_to_pool = 0
     pool_savings = 0
+    npc_hunted = 0
+    npc_saved = 0
     for cid, check in travel.checks.items():
         mail = mails.get(cid)
         if mail is None:
+            # NPC numa posição: o efeito vale para o grupo (pool ou jogadores).
+            if check.passed is None:
+                continue
+            name = (names or {}).get(cid, cid)
+            if check.position == "hunter":
+                dice = _table_dice(check, 2, 6) or [roll(6), roll(6)]
+                total = max(0, sum(dice) + check.dexterity)
+                gained = total if check.passed else total // 2
+                npc_hunted += gained
+                if notes is not None:
+                    notes.append(f"🏹 {name} caçou {gained} ração(ões) para o grupo ({' + '.join(map(str, dice))}).")
+            elif check.passed and check.position in ("quartermaster", "cook") and check.cookChoice != "focus":
+                saved = (_table_dice(check, 1, 6) or [roll(6)])[0]
+                npc_saved += saved
+                if notes is not None:
+                    notes.append(f"🥫 {name} poupou {saved} ração(ões) do grupo.")
             continue
         mail.passed = check.passed
         if check.passed is None:
@@ -174,8 +228,20 @@ def _resolve_checks(travel: TravelState, mails: dict[str, TravelMail]) -> int:
             else:
                 mail.rations.need = max(0, mail.rations.need - saved)
 
-    # A caça entra no pool dividida igualmente entre os membros presentes.
     members = [cid for cid, mail in mails.items() if mail.member]
+    if members:
+        # Caça e economia dos NPCs vão para o pool do grupo.
+        hunted_to_pool += npc_hunted
+        pool_savings += npc_saved
+    else:
+        # Sem pool: divididas igualmente entre os jogadores.
+        players = list(mails)
+        for cid, share in _share_equally(npc_hunted, players).items():
+            mails[cid].rationsGained = (mails[cid].rationsGained or 0) + share
+        for cid, share in _share_equally(npc_saved, players).items():
+            mails[cid].rations.need = max(0, mails[cid].rations.need - share)
+
+    # A caça entra no pool dividida igualmente entre os membros presentes.
     for cid in members:
         travel.pool[cid].rations += hunted_to_pool / len(members)
     return pool_savings
@@ -272,17 +338,41 @@ class TravelService:
         combatant = state.combatants.get(data.combatantId)
         if travel is None or combatant is None or combatant.type != "player":
             return
-        if travel.positions.get(data.combatantId) == data.position:
+        _assign(state, travel, data.combatantId, combatant.name, data.position)
+
+    @staticmethod
+    @static_method_log
+    async def gm_set_position(state: CombatSession, payload: dict):
+        """Mestre põe (ou tira) um NPC numa Posição de Viagem."""
+        data = SetTravelPositionPayload(**payload)
+        travel = state.travel
+        combatant = state.combatants.get(data.combatantId)
+        if travel is None or combatant is None or combatant.type != "npc":
             return
-        # Trocar de posição descarta o teste já rolado nesta semana.
-        travel.checks.pop(data.combatantId, None)
-        if data.position is None:
-            travel.positions.pop(data.combatantId, None)
-            state.logs.append(f"{combatant.name} deixou a Posição de Viagem.")
+        _assign(state, travel, data.combatantId, combatant.name, data.position)
+
+    @staticmethod
+    @static_method_log
+    async def gm_report_check(state: CombatSession, payload: dict):
+        """Mestre registra o teste de um NPC; pode corrigir até decidir se passou."""
+        data = GmTravelCheckPayload(**payload)
+        travel = state.travel
+        combatant = state.combatants.get(data.combatantId)
+        position = travel.positions.get(data.combatantId) if travel else None
+        if combatant is None or combatant.type != "npc" or position is None:
             return
-        travel.positions[data.combatantId] = data.position
+        attrs = combatant.attributes or {}
+        dexterity = attrs["Destreza"].modifier if "Destreza" in attrs else 0
+        travel.checks[data.combatantId] = TravelCheck(
+            position=position,
+            label=data.label,
+            total=data.total,
+            dexterity=dexterity,
+            cookChoice=data.cookChoice if position == "cook" else None,
+            tableDice=data.tableDice,
+        )
         state.logs.append(
-            f"🧭 {combatant.name} assumiu a posição de {POSITION_LABELS[data.position]}."
+            f"🎲 {combatant.name} ({POSITION_LABELS[position]}): {data.label} = {data.total} (pelo Mestre)"
         )
 
     @staticmethod
@@ -378,6 +468,10 @@ class TravelService:
         travel = state.travel
         if travel is None or travel.week != data.expectedWeek:
             return
+        empty = empty_positions(travel)
+        if empty and not data.allowEmpty:
+            labels = ", ".join(POSITION_LABELS[p] for p in empty)
+            raise ValueError(f"Posições vazias: {labels}. Confirme para encerrar a semana assim.")
 
         players = [cid for cid, c in state.combatants.items() if c.type == "player"]
         members = [cid for cid in players if cid in travel.pool]
@@ -391,8 +485,14 @@ class TravelService:
             for cid in players
         }
 
-        pool_savings = _resolve_checks(travel, mails)
+        notes: list[str] = []
+        names = {cid: c.name for cid, c in state.combatants.items()}
+        pool_savings = _resolve_checks(travel, mails, notes, names)
         _pay_week(travel, mails, members, pool_savings)
+        if empty:
+            labels = ", ".join(POSITION_LABELS[p] for p in empty)
+            state.logs.append(f"⚠️ Semana {travel.week} sem {labels}: o Mestre encerrou assim mesmo.")
+        state.logs.extend(notes)
 
         for cid, mail in mails.items():
             _post(state, cid, mail)
