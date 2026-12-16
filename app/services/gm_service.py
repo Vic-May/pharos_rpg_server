@@ -145,14 +145,20 @@ class GMService:
     @staticmethod
     @static_method_log
     async def end_combat(state: CombatSession):
-        # 1. Identificar quem são os jogadores (para mantê-los)
+        # 1. Identificar quem são os jogadores (para mantê-los). Numa Viagem
+        # Longa, os NPCs com Posição de Viagem são companheiros e também ficam.
+        companions = set(state.travel.positions) if state.travel else set()
         player_ids = [
-            c_id for c_id, char in state.combatants.items() if char.type == "player"
+            c_id
+            for c_id, char in state.combatants.items()
+            if char.type == "player" or (char.type == "npc" and c_id in companions)
         ]
 
         # 2. Resetar Ações dos Jogadores (Restaurar economia de ação)
         for p_id in player_ids:
             player = state.combatants[p_id]
+            if player.type != "player":
+                continue
             player.turnActions.standard = True
             player.turnActions.bonus = True
             player.turnActions.reaction = True

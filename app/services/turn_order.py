@@ -46,8 +46,12 @@ def mark_started_by(state: CombatSession, combatant_id: str | None) -> None:
         return
     if actor_id(state.turn_order[state.turn_index]) != combatant_id:
         return
+    # Companheiros de Viagem Longa (NPCs com Posição de Viagem) não são inimigos.
+    companions = set(state.travel.positions) if state.travel else set()
     if any(
-        (c := state.combatants.get(actor_id(entry))) is not None and c.type == "npc"
+        (c := state.combatants.get(actor_id(entry))) is not None
+        and c.type == "npc"
+        and actor_id(entry) not in companions
         for entry in state.turn_order
     ):
         state.combatStarted = True

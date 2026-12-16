@@ -467,3 +467,34 @@ class TravelNpcsAndEmptyPositions(unittest.IsolatedAsyncioTestCase):
         # Falhou: metade de 3 + 3 + 1 = 3 rações, divididas (2 e 1); 3 poupadas, divididas (2 e 1).
         self.assertEqual((ana.rationsGained, bia.rationsGained), (2, 1))
         self.assertEqual((ana.rations.need, bia.rations.need), (3, 4))
+
+    async def test_end_combat_keeps_travel_companions_and_removes_enemies(self):
+        await self.fill_with_npcs()
+        state = await self.state()
+        state.combatants["lobo"] = actor("lobo", initiative=30)
+        state.turn_order.append("lobo")
+        self.manager.raw = state.model_dump_json()
+        await self.as_gm("END_COMBAT")
+        state = await self.state()
+        self.assertNotIn("lobo", state.combatants, "inimigo sai")
+        self.assertIn("guia", state.combatants, "companheiro com posição fica")
+        self.assertIn("cacador", state.combatants)
+        self.assertEqual(state.travel.positions["guia"], "navigator")
+        self.assertIn("guia", state.turn_order)
+        # Ninguém ficou sem posição: encerrar a semana não pede permissão.
+        await self.as_gm("GM_ADVANCE_TRAVEL_WEEK", expectedWeek=1)
+        self.assertEqual((await self.state()).travel.week, 2)
+
+    async def test_companions_do_not_start_the_combat(self):
+        from app.services.turn_order import mark_started_by
+        await self.fill_with_npcs()
+        state = await self.state()
+        state.combatStarted = False
+        state.turn_index = state.turn_order.index("ana")
+        mark_started_by(state, "ana")
+        self.assertFalse(state.combatStarted, "só companheiros: ainda é a viagem")
+        state.combatants["lobo"] = actor("lobo")
+        state.turn_order.append("lobo")
+        mark_started_by(state, "ana")
+        self.assertTrue(state.combatStarted, "com um inimigo, o combate começou")
+
