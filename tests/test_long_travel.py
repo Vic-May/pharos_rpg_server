@@ -219,6 +219,41 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual((await self.state()).travel.pool["ana"].rations, 4)
         self.assertEqual((caio.rationsGained, caio.dice["hunt"]), (4, [4, 3]), "falhou: metade de 9")
 
+    async def test_table_dice_replace_the_server_roll(self):
+        # Caça: 2d6 da mesa; economia do Mestre-de-Quartéis: 1d6 da mesa.
+        await self.check("ana", "hunter", dexterity=1, tableDice=[6, 5])
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "ana", "passed": True}, self.gm)
+        await self.check("bia", "quartermaster", tableDice=[4])
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "bia", "passed": True}, self.gm)
+        # Dados errados (7 num d6) são ignorados: o servidor rola.
+        await self.check("caio", "hunter", dexterity=0, tableDice=[7, 1])
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "caio", "passed": True}, self.gm)
+        await self.end_week(2, 2)
+        ana, bia, caio = [await self.week_mail(n) for n in ("ana", "bia", "caio")]
+        self.assertEqual((ana.dice["hunt"], ana.rationsGained), ([6, 5], 12))
+        self.assertEqual((bia.dice["saved"], bia.rationsSaved, bia.rations.need), ([4], 4, 1))
+        self.assertEqual((caio.dice["hunt"], caio.rationsGained), ([2, 2], 4))
+
+    async def test_cook_focus_table_die(self):
+        await self.check("ana", "cook", cookChoice="focus", tableDice=[3])
+        await self.send("GM_TRAVEL_VERDICT", {"combatantId": "ana", "passed": True}, self.gm)
+        await self.end_week()
+        self.assertEqual((await self.week_mail("ana")).temporaryFocus, 3)
+
+    async def test_aquam_member_drinks_nothing_from_the_pool(self):
+        # Quem tem um Aquam produz a própria água: o pool não paga água para ele.
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=5, water=5, waterNeed=0)
+        await self.as_player("bia", "TRAVEL_POOL_JOIN", rations=5, water=5)
+        await self.end_week()
+        ana, bia = await self.week_mail("ana"), await self.week_mail("bia")
+        self.assertEqual((ana.water.need, ana.water.fromPool), (0, 0))
+        self.assertEqual((bia.water.need, bia.water.fromPool), (5, 5))
+        pool = (await self.state()).travel.pool
+        self.assertAlmostEqual(pool["ana"].water + pool["bia"].water, 5)
+        # Um depósito sem waterNeed mantém o valor anterior.
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=1)
+        self.assertEqual((await self.state()).travel.pool["ana"].waterNeed, 0)
+
     async def test_unjudged_checks_have_no_effect(self):
         await self.check("caio", "hunter")
         await self.end_week()

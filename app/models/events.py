@@ -245,6 +245,8 @@ class TravelCheckPayload(BaseModel):
     autoFail: bool = False
     dexterity: int = Field(default=0, ge=-10, le=20)
     cookChoice: Literal["focus", "rations"] | None = None
+    # Dados da mesa para o efeito da posição (ver TravelCheck.tableDice).
+    tableDice: list[int] = Field(default_factory=list, max_length=2)
 
 
 class TravelVerdictPayload(BaseModel):
@@ -262,6 +264,8 @@ class TravelPoolJoinPayload(BaseModel):
     water: int = Field(default=0, ge=0, le=999)
     petRations: int = Field(default=0, ge=0, le=99)
     petWater: int = Field(default=0, ge=0, le=99)
+    # Água da semana do jogador (0 com Aquam); ausente: mantém a anterior.
+    waterNeed: int | None = Field(default=None, ge=0, le=99)
     # Identifica o depósito para o app poder reenviar sem contar duas vezes.
     requestId: str | None = Field(default=None, max_length=64)
 

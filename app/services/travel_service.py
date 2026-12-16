@@ -133,6 +133,14 @@ def _leave(state: CombatSession, travel: TravelState, combatant_id: str) -> None
     )
 
 
+def _table_dice(check: TravelCheck, count: int, sides: int) -> list[int] | None:
+    """Os dados que o jogador tirou na mesa, se vieram certos; senão, None."""
+    dice = check.tableDice
+    if len(dice) == count and all(1 <= d <= sides for d in dice):
+        return list(dice)
+    return None
+
+
 def _resolve_checks(travel: TravelState, mails: dict[str, TravelMail]) -> int:
     """Caça e economia dos testes julgados. Devolve a economia que vale para o pool."""
     hunted_to_pool = 0
@@ -145,7 +153,7 @@ def _resolve_checks(travel: TravelState, mails: dict[str, TravelMail]) -> int:
         if check.passed is None:
             continue
         if check.position == "hunter":
-            dice = [roll(6), roll(6)]
+            dice = _table_dice(check, 2, 6) or [roll(6), roll(6)]
             mail.dice["hunt"] = dice
             total = max(0, sum(dice) + check.dexterity)
             gained = total if check.passed else total // 2
@@ -155,10 +163,10 @@ def _resolve_checks(travel: TravelState, mails: dict[str, TravelMail]) -> int:
             else:
                 mail.rationsGained = gained
         elif check.passed and check.position == "cook" and check.cookChoice == "focus":
-            mail.temporaryFocus = roll(4)
+            mail.temporaryFocus = (_table_dice(check, 1, 4) or [roll(4)])[0]
             mail.dice["cookFocus"] = [mail.temporaryFocus]
         elif check.passed and check.position in ("quartermaster", "cook"):
-            saved = roll(6)
+            saved = (_table_dice(check, 1, 6) or [roll(6)])[0]
             mail.dice["saved"] = [saved]
             mail.rationsSaved = saved
             if mail.member:
@@ -181,7 +189,10 @@ def _pay_week(
         ("rations", RATIONS_PER_WEEK, "petRations"),
         ("water", WATER_PER_WEEK, "petWater"),
     ):
-        own = {cid: own_need for cid in members}
+        own = {
+            cid: travel.pool[cid].waterNeed if field == "water" else own_need
+            for cid in members
+        }
         pets = {cid: getattr(travel.pool[cid], pet_field) for cid in members}
         if field == "rations":
             # A economia vale para o grupo: primeiro o consumo dos jogadores.
@@ -293,6 +304,7 @@ class TravelService:
             autoFail=data.autoFail,
             dexterity=data.dexterity,
             cookChoice=data.cookChoice if position == "cook" else None,
+            tableDice=data.tableDice,
             passed=False if data.autoFail else None,
         )
         state.logs.append(
@@ -334,6 +346,8 @@ class TravelService:
         member.water += data.water
         member.petRations = data.petRations
         member.petWater = data.petWater
+        if data.waterNeed is not None:
+            member.waterNeed = data.waterNeed
         if data.requestId:
             _post(state, data.combatantId, TravelMail(
                 id=uuid4().hex, kind="receipt", travelId=travel.id, requestId=data.requestId,

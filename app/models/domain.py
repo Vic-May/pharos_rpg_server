@@ -243,6 +243,9 @@ class TravelCheck(BaseModel):
     dexterity: int = 0
     # Cozinheiro: Foco Temporário ou poupar rações, se passar.
     cookChoice: Literal["focus", "rations"] | None = None
+    # Dados tirados na mesa para o efeito da posição (2d6 da caça, d6 da
+    # economia ou d4 do Foco do Cozinheiro); vazio: o servidor rola.
+    tableDice: list[int] = Field(default_factory=list, max_length=2)
     passed: bool | None = None
 
 
@@ -254,6 +257,8 @@ class PoolMember(BaseModel):
     # Consumo semanal do pet do jogador, pago pelo pool.
     petRations: int = Field(default=0, ge=0)
     petWater: int = Field(default=0, ge=0)
+    # Água da semana do próprio jogador; 0 com um Aquam, que produz a água.
+    waterNeed: int = Field(default=5, ge=0)
 
 
 class TravelState(BaseModel):
