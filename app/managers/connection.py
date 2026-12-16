@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 from collections.abc import Callable
 
@@ -71,7 +72,7 @@ class ConnectionManager:
                 self.disconnect(session_id, conn)
                 return
             await asyncio.wait_for(conn.send_text(data), timeout=5.0)
-        except Exception:
+        except Exception:  # noqa: BLE001 - qualquer falha de envio derruba só este socket
             self.disconnect(session_id, conn)
 
     async def subscribe_channel(self, session_id: str):
@@ -97,7 +98,7 @@ class ConnectionManager:
             except asyncio.CancelledError:
                 await pubsub.unsubscribe(f"channel:{session_id}")
                 return
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - falha do Redis: reconecta com backoff
                 ready = self.subscription_ready.get(session_id)
                 if ready:
                     ready.clear()
@@ -105,10 +106,9 @@ class ConnectionManager:
                 await asyncio.sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 30.0)
             finally:
-                try:
+                with contextlib.suppress(Exception):
+                    # Fechar um pubsub já quebrado não pode impedir a reconexão.
                     await pubsub.close()
-                except Exception:
-                    pass
             if session_id not in self.active_connections:
                 break
 
@@ -123,7 +123,7 @@ class ConnectionManager:
         raw_state = await self.redis.get(f"state:{session_id}")
         if not raw_state:
             return None
-        return CombatSession.model_validate_json(raw_state)
+        return CombatSession.load_json(raw_state)
 
     async def broadcast_event(self, session_id: str, event_type: str, payload: dict):
         """Envia apenas um evento específico (ex: HP_UPDATE) em vez do estado todo"""

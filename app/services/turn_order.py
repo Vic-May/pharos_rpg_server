@@ -36,15 +36,38 @@ def _initiative(state: CombatSession, entry: str) -> float:
     return combatant.initiative - offset
 
 
+def mark_started_by(state: CombatSession, combatant_id: str | None) -> None:
+    """
+    O ator da vez agiu (postura, salvaguarda em área, salvaguarda de condição,
+    teste de morte): com inimigos na ordem, o combate começou e quem entrar
+    depois não toma o turno. Só com jogadores (sala antes do combate), nada muda.
+    """
+    if state.combatStarted or not 0 <= state.turn_index < len(state.turn_order):
+        return
+    if actor_id(state.turn_order[state.turn_index]) != combatant_id:
+        return
+    if any(
+        (c := state.combatants.get(actor_id(entry))) is not None and c.type == "npc"
+        for entry in state.turn_order
+    ):
+        state.combatStarted = True
+
+
 def sort_turn_order(state: CombatSession) -> None:
-    """Ordena por iniciativa (maior primeiro) sem mudar de quem é o turno."""
+    """
+    Ordena por iniciativa (maior primeiro). Com o combate em andamento, o turno
+    continua com quem está ativo; antes de ele começar, fica com a maior
+    iniciativa (quem entrar depois com iniciativa maior começa).
+    """
     active = (
         state.turn_order[state.turn_index]
         if 0 <= state.turn_index < len(state.turn_order)
         else None
     )
     state.turn_order.sort(key=lambda entry: _initiative(state, entry), reverse=True)
-    if active in state.turn_order:
+    if not state.combatStarted:
+        state.turn_index = 0
+    elif active in state.turn_order:
         state.turn_index = state.turn_order.index(active)
 
 

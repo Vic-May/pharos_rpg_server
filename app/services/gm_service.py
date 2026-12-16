@@ -170,6 +170,9 @@ class GMService:
         # Opção B (Recomendada): Mantém players na lista para eles verem seus HPs,
         # mas sem ordem de iniciativa específica.
         state.turn_order = player_ids
+        # O próximo combate começa do zero: pela maior iniciativa.
+        state.combatStarted = False
+        sort_turn_order(state)
 
         # Log Final
         state.logs.append("🏆 O Mestre encerrou o combate! (Modo Narrativo)")
