@@ -1,0 +1,103 @@
+services:
+  backend:
+    image: ghcr.io/yagomaia/pharos_rpg_server:${PHAROS_IMAGE_TAG:-latest}
+    container_name: pharos-backend
+    restart: unless-stopped
+    # Mantém bind apenas no loopback do host para preservar túneis existentes
+    # apontando para localhost:8000 sem expor a porta externamente, além de
+    # continuar acessível via http://backend:8000 na rede pharos-network.
+    ports:
+      - "${BACKEND_HOST_BIND:-127.0.0.1:8000}:8000"
+    labels:
+      # Apenas o backend é atualizado automaticamente pelo Watchtower.
+      - "com.centurylinklabs.watchtower.enable=true"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CAMPAIGN_DB_PATH=/data/pharos.sqlite3
+      - MCP_ALLOWED_HOSTS=${MCP_ALLOWED_HOSTS:-pharos-server.yagomaia.com.br}
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
+    volumes:
+      - pharos_sqlite_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - pharos-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: pharos-redis
+    restart: unless-stopped
+    volumes:
+      - pharos_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pharos-network
+
+  watchtower:
+    # Tag fixada para evitar quebra silenciosa por :latest; pode ser trocada via
+    # WATCHTOWER_IMAGE no .env (ex.: nickfedor/watchtower:<tag>).
+    image: ${WATCHTOWER_IMAGE:-containrrr/watchtower:1.7.1}
+    container_name: pharos-watchtower
+    restart: unless-stopped
+    # Sem porta publicada no host: o webhook HTTP (:8080) só é alcançável
+    # internamente na rede Docker pelo cloudflared (Cloudflare Tunnel).
+    environment:
+      - DOCKER_API_VERSION=${DOCKER_API_VERSION:-1.44}
+      - WATCHTOWER_LABEL_ENABLE=true
+      - WATCHTOWER_CLEANUP=true
+      - WATCHTOWER_ROLLING_RESTART=true
+      - WATCHTOWER_HTTP_API_UPDATE=true
+      - WATCHTOWER_HTTP_API_PERIODIC_POLLS=false
+      - WATCHTOWER_HTTP_API_TOKEN=${WATCHTOWER_HTTP_API_TOKEN:?Defina WATCHTOWER_HTTP_API_TOKEN no .env}
+      - TZ=America/Sao_Paulo
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Se o pacote no GHCR for privado, descomente a linha abaixo após rodar
+      # `docker login ghcr.io` na VPS:
+      # - ${DOCKER_CONFIG_PATH:-/root/.docker/config.json}:/config.json:ro
+    networks:
+      - pharos-network
+
+  cloudflared:
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.12.0}
+    container_name: pharos-cloudflared
+    restart: unless-stopped
+    profiles:
+      # Opcional: ative com `--profile tunnel` se este compose gerenciar o túnel.
+      # Se o cloudflared já roda em outro compose na `pharos-network`, não precisa ativar.
+      - tunnel
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:?Defina CLOUDFLARE_TUNNEL_TOKEN no .env}
+    depends_on:
+      - backend
+      - watchtower
+    networks:
+      - pharos-network
+
+volumes:
+  pharos_sqlite_data:
+    name: pharos_sqlite_data
+  pharos_redis_data:
+    name: pharos_redis_data
+
+networks:
+  pharos-network:
+    name: pharos-network
