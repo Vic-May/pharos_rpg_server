@@ -282,6 +282,13 @@ class SupplyShare(BaseModel):
     fromPool: int = 0
 
 
+class TravelMailOwner(BaseModel):
+    """Dono dos resultados da viagem de um jogador que saiu da sessão."""
+
+    clientId: str | None = None
+    sheetId: str | None = None
+
+
 class TravelMail(BaseModel):
     """Resultado entregue a um jogador: fim de semana ou devolução do pool.
 
@@ -336,6 +343,11 @@ class CombatSession(BaseModel):
     # servidor não pode contar duas vezes. Na sessão, não na viagem, para
     # valer também depois do fim da viagem.
     travelRequests: list[str] = Field(default_factory=list)
+    # "combatantId:requestId" -> resposta dada ao depósito (recibo ou devolução),
+    # para reenviá-la se o app pedir de novo e ela não estiver mais na caixa.
+    travelRequestLog: dict[str, TravelMail] = Field(default_factory=dict)
+    # Jogador removido com resultados pendentes: quem ainda pode confirmá-los.
+    travelMailOwners: dict[str, TravelMailOwner] = Field(default_factory=dict)
 
     @classmethod
     def load_json(cls, raw: str | bytes) -> "CombatSession":

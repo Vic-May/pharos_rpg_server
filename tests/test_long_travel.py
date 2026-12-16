@@ -132,6 +132,13 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
         with patch("app.services.travel_service.roll", side_effect=list(dice)):
             await self.send("GM_ADVANCE_TRAVEL_WEEK", {"expectedWeek": week, "allowEmpty": True}, self.gm)
 
+    async def set_dexterity(self, name, modifier):
+        """A Destreza da caça vem da ficha que o servidor tem."""
+        state = await self.state()
+        attrs = state.combatants[name].attributes
+        attrs["Destreza"] = attrs["Constituição"].model_copy(update={"name": "Destreza", "modifier": modifier})
+        self.manager.raw = state.model_dump_json()
+
     async def check(self, name, position, total=15, **extra):
         await self.as_player(name, "SET_TRAVEL_POSITION", position=position)
         await self.as_player(name, "TRAVEL_CHECK", label="Teste", total=total, rolls=[total], **extra)
@@ -209,9 +216,11 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
 
     async def test_hunter_feeds_the_pool_or_their_own_backpack(self):
         await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=0, water=10)
-        await self.check("ana", "hunter", dexterity=2)
+        await self.set_dexterity("ana", 2)
+        await self.set_dexterity("caio", 2)
+        await self.check("ana", "hunter")
         await self.send("GM_TRAVEL_VERDICT", {"combatantId": "ana", "passed": True}, self.gm)
-        await self.check("caio", "hunter", dexterity=2)
+        await self.check("caio", "hunter")
         await self.send("GM_TRAVEL_VERDICT", {"combatantId": "caio", "passed": False}, self.gm)
         await self.end_week(4, 3, 4, 3)
         ana, caio = await self.week_mail("ana"), await self.week_mail("caio")
@@ -221,12 +230,16 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
 
     async def test_table_dice_replace_the_server_roll(self):
         # Caça: 2d6 da mesa; economia do Mestre-de-Quartéis: 1d6 da mesa.
-        await self.check("ana", "hunter", dexterity=1, tableDice=[6, 5])
+        await self.set_dexterity("ana", 1)
+        await self.check("ana", "hunter", tableDice=[6, 5])
         await self.send("GM_TRAVEL_VERDICT", {"combatantId": "ana", "passed": True}, self.gm)
         await self.check("bia", "quartermaster", tableDice=[4])
         await self.send("GM_TRAVEL_VERDICT", {"combatantId": "bia", "passed": True}, self.gm)
-        # Dados errados (7 num d6) são ignorados: o servidor rola.
-        await self.check("caio", "hunter", dexterity=0, tableDice=[7, 1])
+        # Dados errados (7 num d6) são recusados; sem dados, o servidor rola.
+        await self.as_player("caio", "SET_TRAVEL_POSITION", position="hunter")
+        with self.assertRaises(ValueError):
+            await self.as_player("caio", "TRAVEL_CHECK", label="Teste", total=15, rolls=[15], tableDice=[7, 1])
+        await self.check("caio", "hunter")
         await self.send("GM_TRAVEL_VERDICT", {"combatantId": "caio", "passed": True}, self.gm)
         await self.end_week(2, 2)
         ana, bia, caio = [await self.week_mail(n) for n in ("ana", "bia", "caio")]
@@ -276,6 +289,53 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
         member = state.travel.pool["ana"]
         self.assertEqual((member.petRations, member.petWater, member.waterNeed, member.rations), (5, 5, 0, 5))
         self.assertEqual(len(state.logs), logs_before, "só o consumo mudou: nada no histórico")
+
+    async def test_removed_player_can_still_ack_their_payout(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=4, water=2)
+        await self.send("GM_REMOVE_COMBATANT", {"clientId": "gm-1", "combatantId": "ana"}, self.gm)
+        state = await self.state()
+        self.assertNotIn("ana", state.combatants)
+        payout = [m for m in state.travelMail["ana"] if m.kind == "payout"][-1]
+        # Outro jogador não confirma pelos resultados da Ana.
+        with self.assertRaises(AuthorizationError):
+            await self.send("TRAVEL_MAIL_ACK", {"clientId": "c-bia", "combatantId": "ana", "ids": [payout.id]}, self.ids["bia"])
+        # A Ana, mesmo fora da sessão, confirma e a caixa some (sem loop de erro).
+        await self.as_player("ana", "TRAVEL_MAIL_ACK", ids=[m.id for m in state.travelMail["ana"]])
+        state = await self.state()
+        self.assertNotIn("ana", state.travelMail)
+        self.assertNotIn("ana", state.travelMailOwners)
+
+    async def test_check_payload_is_validated_and_dexterity_comes_from_the_sheet(self):
+        await self.as_player("ana", "SET_TRAVEL_POSITION", position="hunter")
+        with self.assertRaises(ValueError):
+            await self.as_player("ana", "TRAVEL_CHECK", label="Caça", total=30, rolls=[25])
+        with self.assertRaises(ValueError):
+            await self.as_player("ana", "TRAVEL_CHECK", label="Caça", total=10, rolls=[9], tableDice=[7, 1])
+        await self.as_player("ana", "TRAVEL_CHECK", label="Sobre\nvivência\x07", total=10, rolls=[9], dexterity=15)
+        state = await self.state()
+        check = state.travel.checks["ana"]
+        self.assertEqual(check.label, "Sobre vivência")
+        self.assertEqual(check.dexterity, state.combatants["ana"].attributes["Destreza"].modifier
+                         if "Destreza" in state.combatants["ana"].attributes else 0)
+        self.assertFalse(any("\n" in line for line in state.logs))
+
+    async def test_requests_are_scoped_per_player_and_lost_answers_are_resent(self):
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=3, water=0, requestId="dep-1")
+        await self.as_player("bia", "TRAVEL_POOL_JOIN", rations=2, water=0, requestId="dep-1")
+        pool = (await self.state()).travel.pool
+        self.assertEqual((pool["ana"].rations, pool["bia"].rations), (3, 2), "mesmo id, jogadores diferentes")
+        # O recibo some da caixa (limite) sem o app ver: o reenvio traz o recibo de novo, sem contar duas vezes.
+        state = await self.state()
+        state.travelMail.pop("ana")
+        self.manager.raw = state.model_dump_json()
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=3, water=0, requestId="dep-1")
+        state = await self.state()
+        self.assertEqual(state.travel.pool["ana"].rations, 3)
+        receipts = [m for m in state.travelMail["ana"] if m.kind == "receipt"]
+        self.assertEqual([m.requestId for m in receipts], ["dep-1"])
+        # Com o recibo ainda na caixa, um reenvio não duplica nada.
+        await self.as_player("ana", "TRAVEL_POOL_JOIN", rations=3, water=0, requestId="dep-1")
+        self.assertEqual(len([m for m in (await self.state()).travelMail["ana"] if m.kind == "receipt"]), 1)
 
     async def test_unjudged_checks_have_no_effect(self):
         await self.check("caio", "hunter")

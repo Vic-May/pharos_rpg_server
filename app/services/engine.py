@@ -144,6 +144,16 @@ class GameLogic:
                 self._authorize_sheet(state, active_id, identity)
             return
 
+        if event_type == "TRAVEL_MAIL_ACK" and payload.get("combatantId") not in state.combatants:
+            # Removido da sessão com resultados da viagem pendentes: só o dono
+            # (mesmo cliente e, com conta, a mesma ficha) ainda pode confirmá-los.
+            owner = state.travelMailOwners.get(payload.get("combatantId"))
+            if owner is None or owner.clientId != client_id:
+                raise AuthorizationError("Você só pode confirmar os resultados do seu personagem.")
+            if identity.get("authenticated") and owner.sheetId != identity.get("character_id"):
+                raise AuthorizationError("A ficha vinculada não controla este personagem.")
+            return
+
         if event_type in VALIDATED_PLAYER_EVENTS or event_type in ("UPDATE_FOCUS", "MANUAL_UPDATE"):
             # Autoriza exatamente o combatente que o serviço vai atualizar.
             actor_id = payload.get("combatantId")

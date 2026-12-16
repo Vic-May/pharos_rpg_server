@@ -1,5 +1,5 @@
 from app.core.utils import static_method_log
-from app.models.domain import Combatant, CombatSession, DeathSaves
+from app.models.domain import Combatant, CombatSession, DeathSaves, TravelMailOwner
 from app.models.events import RemoveCombatantPayload
 from app.services.turn_order import (
     add_to_turn_order,
@@ -134,6 +134,13 @@ class GMService:
         from app.services.travel_service import TravelService
 
         TravelService.remove_member(state, c_id)
+        # Resultados pendentes (devolução do pool, semanas): o dono ainda
+        # precisa confirmá-los depois de sair da sessão.
+        if state.travelMail.get(c_id):
+            state.travelMailOwners[c_id] = TravelMailOwner(
+                clientId=state.combatantOwners.get(c_id),
+                sheetId=state.combatants[c_id].sheetId,
+            )
 
         # 2. Remove dos dados e da ordem (todas as entradas, se tiver dois turnos)
         del state.combatants[c_id]

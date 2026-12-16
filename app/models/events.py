@@ -1,6 +1,6 @@
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # Uma lista só de condições: a do modelo da sessão.
 from app.models.domain import AttributeName, ConditionName, SaveTiming
@@ -226,14 +226,27 @@ class AdvanceTravelWeekPayload(BaseModel):
     allowEmpty: bool = False
 
 
+# Um dado de d20 e um dado de efeito (d4 ou d6): só valores possíveis.
+D20 = Annotated[int, Field(ge=1, le=20)]
+EffectDie = Annotated[int, Field(ge=1, le=6)]
+
+
+def _clean_label(value: str) -> str:
+    """Nome do teste numa linha só: sem quebras nem caracteres de controle."""
+    cleaned = " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
+    return cleaned or "Teste"
+
+
 class GmTravelCheckPayload(BaseModel):
     """Mestre registra o teste de um NPC numa posição: o total e, se quiser, os dados do efeito."""
 
     combatantId: str
     label: str = Field(default="Teste", max_length=40)
     total: int = Field(ge=-20, le=60)
-    tableDice: list[int] = Field(default_factory=list, max_length=2)
+    tableDice: list[EffectDie] = Field(default_factory=list, max_length=2)
     cookChoice: Literal["focus", "rations"] | None = None
+
+    _label = field_validator("label")(classmethod(lambda cls, v: _clean_label(v)))
 
 
 MAIL_ACK_LIMIT = 50
@@ -245,7 +258,7 @@ class TravelCheckPayload(BaseModel):
     combatantId: str
     label: str = Field(max_length=40)
     total: int = Field(ge=-20, le=60)
-    rolls: list[int] = Field(default_factory=list, max_length=2)
+    rolls: list[D20] = Field(default_factory=list, max_length=2)
     bonus: int = Field(default=0, ge=-20, le=40)
     # Partes do bônus, para o histórico mostrar a conta (apps antigos não mandam).
     attribute: AttributeName | None = None
@@ -258,7 +271,9 @@ class TravelCheckPayload(BaseModel):
     dexterity: int = Field(default=0, ge=-10, le=20)
     cookChoice: Literal["focus", "rations"] | None = None
     # Dados da mesa para o efeito da posição (ver TravelCheck.tableDice).
-    tableDice: list[int] = Field(default_factory=list, max_length=2)
+    tableDice: list[EffectDie] = Field(default_factory=list, max_length=2)
+
+    _label = field_validator("label")(classmethod(lambda cls, v: _clean_label(v)))
 
 
 class TravelVerdictPayload(BaseModel):

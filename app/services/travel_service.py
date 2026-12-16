@@ -71,6 +71,21 @@ def _post(state: CombatSession, combatant_id: str, mail: TravelMail) -> None:
     del box[:-MAIL_LIMIT]
 
 
+def _dexterity(combatant) -> int:
+    """Modificador de Destreza do combatente na sessão (0 sem o atributo)."""
+    attribute = (combatant.attributes or {}).get("Destreza")
+    return attribute.modifier if attribute else 0
+
+
+def _remember(state: CombatSession, key: str | None, answer: TravelMail) -> None:
+    """Guarda a resposta de um depósito; os mais antigos saem depois de REQUEST_LIMIT."""
+    if key is None:
+        return
+    state.travelRequestLog[key] = answer
+    while len(state.travelRequestLog) > REQUEST_LIMIT:
+        del state.travelRequestLog[next(iter(state.travelRequestLog))]
+
+
 def _pool_total(pool: dict[str, PoolMember], field: str) -> float:
     return sum(getattr(member, field) for member in pool.values())
 
@@ -361,8 +376,7 @@ class TravelService:
         position = travel.positions.get(data.combatantId) if travel else None
         if combatant is None or combatant.type != "npc" or position is None:
             return
-        attrs = combatant.attributes or {}
-        dexterity = attrs["Destreza"].modifier if "Destreza" in attrs else 0
+        dexterity = _dexterity(combatant)
         travel.checks[data.combatantId] = TravelCheck(
             position=position,
             label=data.label,
@@ -392,7 +406,8 @@ class TravelService:
             rolls=data.rolls,
             bonus=data.bonus,
             autoFail=data.autoFail,
-            dexterity=data.dexterity,
+            # A Destreza da caça vem da ficha que o servidor tem, não do app.
+            dexterity=_dexterity(combatant),
             cookChoice=data.cookChoice if position == "cook" else None,
             tableDice=data.tableDice,
             passed=False if data.autoFail else None,
@@ -416,22 +431,30 @@ class TravelService:
         data = TravelPoolJoinPayload(**payload)
         travel = state.travel
         combatant = state.combatants.get(data.combatantId)
-        if data.requestId:
-            # Reenvio de um depósito já tratado: o recibo ou a devolução já existe.
-            if data.requestId in state.travelRequests:
+        # Cada pedido é lembrado por jogador, com a resposta dada.
+        key = f"{data.combatantId}:{data.requestId}" if data.requestId else None
+        if key is not None:
+            answered = state.travelRequestLog.get(key)
+            if answered is not None:
+                # Reenvio: se a resposta saiu da caixa sem o app ver, manda de novo.
+                box = state.travelMail.get(data.combatantId, [])
+                if not any(mail.requestId == data.requestId for mail in box):
+                    _post(state, data.combatantId, answered.model_copy(update={"id": uuid4().hex}))
                 return
-            state.travelRequests.append(data.requestId)
-            del state.travelRequests[:-REQUEST_LIMIT]
+            if data.requestId in state.travelRequests:
+                return  # Tratado antes desta versão (sem a resposta guardada).
         other_travel = data.travelId is not None and (travel is None or travel.id != data.travelId)
         if travel is None or combatant is None or combatant.type != "player" or other_travel:
             # O app já tirou da mochila: devolve, para nada se perder (também
             # um depósito antigo que chega depois de outra viagem começar).
             if data.rations or data.water or data.requestId:
-                _post(state, data.combatantId, TravelMail(
+                payout = TravelMail(
                     id=uuid4().hex, kind="payout", travelId=travel.id if travel else "",
                     requestId=data.requestId,
                     payoutRations=data.rations, payoutWater=data.water,
-                ))
+                )
+                _post(state, data.combatantId, payout)
+                _remember(state, key, payout)
             return
         member = travel.pool.setdefault(data.combatantId, PoolMember())
         member.rations += data.rations
@@ -441,9 +464,11 @@ class TravelService:
         if data.waterNeed is not None:
             member.waterNeed = data.waterNeed
         if data.requestId:
-            _post(state, data.combatantId, TravelMail(
+            receipt = TravelMail(
                 id=uuid4().hex, kind="receipt", travelId=travel.id, requestId=data.requestId,
-            ))
+            )
+            _post(state, data.combatantId, receipt)
+            _remember(state, key, receipt)
         # Sem nada depositado é só a atualização do consumo (pet, Aquam).
         if data.rations or data.water:
             state.logs.append(
@@ -517,3 +542,5 @@ class TravelService:
         box[:] = [mail for mail in box if mail.id not in done]
         if not box:
             del state.travelMail[data.combatantId]
+            # Jogador removido que já guardou tudo: não precisa mais confirmar nada.
+            state.travelMailOwners.pop(data.combatantId, None)
