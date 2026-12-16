@@ -32,6 +32,9 @@ from app.services.turn_order import (
 # Salvaguarda de Morte: d20 + Constituição precisa superar a CD (13 ou mais).
 DEATH_SAVE_DC = 12
 
+# Envenenado: dano de veneno no início do turno.
+POISON_DIE = 4
+
 ACTION_LABELS = {"standard": "Ação Padrão", "bonus": "Ação Bônus", "reaction": "Reação"}
 
 
@@ -287,6 +290,30 @@ class PlayerService:
             )
 
     @staticmethod
+    async def _apply_poison(state: CombatSession, actor, entry, manager) -> None:
+        """Envenenado (livro 15/12): 1d4 de veneno no início do turno, uma vez
+        por rodada. Não vale para quem já está a 0 PV nem quando a condição
+        expira neste início de turno. A salvaguarda de CON para sair é a da
+        própria condição."""
+        if actor.hp.current <= 0 or turn_number(entry) != 1:
+            return
+        poisoned = any(
+            c.name == "Envenenado" and (c.durationTurns is None or c.durationTurns > 1)
+            for c in actor.conditions
+        )
+        if not poisoned:
+            return
+        poison = random.randint(1, POISON_DIE)
+        actor.hp.current = max(0, actor.hp.current - poison)
+        poison_log = f"☠️ {actor.name} sofreu {poison} de dano de veneno (Envenenado)."
+        state.logs.append(poison_log)
+        await manager.broadcast_event(
+            state.session_id,
+            "HP_UPDATE",
+            {"combatantId": actor.id, "newHp": actor.hp.current, "log": poison_log},
+        )
+
+    @staticmethod
     @static_method_log
     async def next_turn(state: CombatSession):
         """Avança turno e dispara evento Delta."""
@@ -306,6 +333,10 @@ class PlayerService:
 
             if not next_actor:
                 continue
+
+            # O veneno vem antes de decidir se o ator age: quem cai a 0 aqui
+            # segue o caminho de quem já estava caído (morte, pet, fase).
+            await PlayerService._apply_poison(state, next_actor, next_entry, manager)
 
             if next_actor.hp.current <= 0:
                 if next_actor.type == "npc":
@@ -479,6 +510,24 @@ class PlayerService:
             reject(no_focus)
 
         attacker.focus.current -= data.focusCost
+
+        # Desequilibrado: Desvantagem só na próxima jogada de ataque; depois sai.
+        if data.isAttack and any(c.name == "Desequilibrado" for c in attacker.conditions):
+            attacker.conditions = [c for c in attacker.conditions if c.name != "Desequilibrado"]
+            balance_log = f"⚖️ {attacker.name} recuperou o equilíbrio."
+            state.logs.append(balance_log)
+            from app.managers.connection import manager as _manager
+
+            await _manager.broadcast_event(
+                state.session_id,
+                "CONDITION_UPDATE",
+                {
+                    "combatantId": attacker.id,
+                    "conditions": [c.model_dump() for c in attacker.conditions],
+                    "expired": ["Desequilibrado"],
+                    "log": balance_log,
+                },
+            )
 
         from app.managers.connection import manager
 

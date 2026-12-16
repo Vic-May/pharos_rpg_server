@@ -75,6 +75,8 @@ ConditionName = Literal[
     "Agarrado", "Lento", "Atordoado",
     # Livro de Regras: Condições e Especializações (Vanguarda).
     "Imobilizado", "Distraído", "Brecha",
+    # Livro de Regras (15/12): condições novas.
+    "Desequilibrado", "Silenciado",
 ]
 
 
