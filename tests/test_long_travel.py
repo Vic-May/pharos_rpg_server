@@ -154,9 +154,9 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
         await self.as_player("bia", "TRAVEL_CHECK", label="Sobrevivência", total=6, rolls=[14, 4], bonus=2,
                              attribute="Sabedoria", attributeBonus=-2, skillBonus=4, disadvantage=True)
         logs = (await self.state()).logs
-        self.assertIn("🎲 ana (Batedor): Percepção: d20 5 + Sabedoria +1 + Percepção +2 = 8", logs)
+        self.assertIn("🎲 ana (Batedor): Percepção: d20 5 + 1 (Sabedoria) + 2 (Percepção) = 8", logs)
         self.assertIn(
-            "🎲 bia (Caçador): Sobrevivência: d20 4 (Desvantagem: 14 e 4) + Sabedoria -2 + Sobrevivência +4 = 6", logs)
+            "🎲 bia (Caçador): Sobrevivência: d20 [14, 4] → 4 − 2 (Sabedoria) + 4 (Sobrevivência) = 6 · Desvantagem", logs)
 
     async def test_history_for_table_rolls_attribute_checks_and_old_apps(self):
         await self.as_player("ana", "SET_TRAVEL_POSITION", position="quartermaster")
@@ -165,8 +165,8 @@ class TravelPoolAndChecks(unittest.IsolatedAsyncioTestCase):
         await self.as_player("bia", "SET_TRAVEL_POSITION", position="scout")
         await self.as_player("bia", "TRAVEL_CHECK", label="Percepção", total=9, rolls=[6], bonus=3)
         logs = (await self.state()).logs
-        self.assertIn("🎲 ana (Mestre-de-Quartéis): Sabedoria: d20 12 (mesa) + Sabedoria +1 = 13", logs)
-        self.assertIn("🎲 bia (Batedor): Percepção: d20 6 + bônus +3 = 9", logs)
+        self.assertIn("🎲 ana (Mestre-de-Quartéis): Sabedoria: d20 12 + 1 (Sabedoria) = 13 · d20 da mesa", logs)
+        self.assertIn("🎲 bia (Batedor): Percepção: d20 6 + 3 = 9", logs)
 
     async def test_auto_fail_cannot_be_overturned_and_changing_position_drops_the_check(self):
         await self.check("ana", "hunter", autoFail=True)

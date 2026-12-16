@@ -198,27 +198,38 @@ def _pay_week(
             setattr(mails[cid], PET_SHARE_FIELD[field], SupplyShare(need=pets[cid], fromPool=paid[cid] - own_paid))
 
 
-def _signed(value: int) -> str:
-    return f"+{value}" if value >= 0 else str(value)
+def _term(value: int, name: str | None = None) -> str:
+    sign = "+" if value >= 0 else "−"
+    return f"{sign} {abs(value)}" + (f" ({name})" if name else "")
 
 
 def _check_text(data: TravelCheckPayload) -> str:
-    """Conta do teste para o histórico: d20 + atributo + perícia = total."""
+    """
+    Conta do teste no mesmo formato das perícias do app (describeTravelCheck):
+    "Sobrevivência: d20 14 + 1 (Sabedoria) + 0 (Sobrevivência) = 15", com
+    "d20 [14, 6] → 6" e " · Desvantagem" quando houver, e " · d20 da mesa".
+    """
     if data.autoFail:
-        return f"{data.label}: falha automática"
+        return f"{data.label}: Falha automática."
     kept = min(data.rolls) if data.rolls else data.total - data.bonus
-    die = f"d20 {kept}"
-    if data.tableRoll:
-        die += " (mesa)"
-    elif len(data.rolls) == 2:
-        die += f" (Desvantagem: {data.rolls[0]} e {data.rolls[1]})"
+    dice = (
+        f"d20 [{', '.join(str(r) for r in data.rolls)}] → {kept}"
+        if len(data.rolls) > 1
+        else f"d20 {kept}"
+    )
     if data.attribute is not None and data.attributeBonus is not None:
-        parts = [f"{data.attribute} {_signed(data.attributeBonus)}"]
+        terms = [_term(data.attributeBonus, data.attribute)]
         if data.skillBonus is not None:
-            parts.append(f"{data.label} {_signed(data.skillBonus)}")
+            terms.append(_term(data.skillBonus, data.label))
     else:
-        parts = [f"bônus {_signed(data.bonus)}"]
-    return f"{data.label}: {die} + {' + '.join(parts)} = {data.total}"
+        # App antigo, sem as partes do bônus.
+        terms = [_term(data.bonus)]
+    notes = "".join(
+        f" · {note}"
+        for note, on in (("Desvantagem", data.disadvantage or len(data.rolls) > 1), ("d20 da mesa", data.tableRoll))
+        if on
+    )
+    return f"{data.label}: {dice} {' '.join(terms)} = {data.total}{notes}"
 
 
 class TravelService:
