@@ -143,3 +143,78 @@ class LegacySnapshots(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(active(state), "hero")
         state = await self.send(manager, {"type": "GM_ADD_NPC", "payload": {"clientId": "gm-1", **late}})
         self.assertEqual(active(state), "hero", "com o combate rodando, quem entra não rouba o turno")
+
+
+STANCE = {"id": "guard", "name": "Guarda", "benefit": "", "restriction": "", "maneuver": ""}
+
+
+class FirstTurnActions(unittest.IsolatedAsyncioTestCase):
+    """Quem age no 1º turno (além de atacar ou passar o turno) também começa o combate."""
+
+    def fight(self, first):
+        # Combate montado, ninguém agiu: vez do primeiro, com um NPC na ordem.
+        others = [actor("goblin", initiative=10)] if first.type != "npc" else [actor("hero", type="player", initiative=10)]
+        state = session(first, *others)
+        return state
+
+    async def late_entry_keeps_turn(self, state, first_id):
+        late = actor("late", initiative=40)
+        state.combatants["late"] = late
+        add_to_turn_order(state, late)
+        self.assertEqual(state.turn_order[0], "late")
+        self.assertEqual(active(state), first_id, "quem entra depois não toma o turno")
+
+    async def run_with(self, state, action):
+        with patch("app.managers.connection.manager", MemoryManager(state)):
+            await action()
+
+    async def test_stance_change(self):
+        hero = actor("hero", type="player", initiative=20, stances=[STANCE],
+                     turnActions={"standard": True, "bonus": True, "reaction": True})
+        state = self.fight(hero)
+        await self.run_with(state, lambda: PlayerService.change_stance(state, {"combatantId": "hero", "stanceId": "guard"}))
+        self.assertTrue(state.combatStarted)
+        await self.late_entry_keeps_turn(state, "hero")
+
+    async def test_area_save_request(self):
+        ogre = actor("ogre", initiative=20, turnActions={"standard": True, "bonus": True, "reaction": True})
+        state = self.fight(ogre)
+        await self.run_with(state, lambda: PlayerService.request_saving_throw(state, {
+            "attackerId": "ogre", "attribute": "Destreza", "saveDC": 13, "targetIds": ["hero"], "costType": "standard"}))
+        self.assertTrue(state.combatStarted)
+        await self.late_entry_keeps_turn(state, "ogre")
+
+    async def test_condition_save(self):
+        hero = actor("hero", type="player", initiative=20, conditions=[{
+            "id": "p", "name": "Envenenado", "appliedAtTurn": 0, "sourceId": "gm", "description": "",
+            "saveAttribute": "Constituição", "saveDC": 12, "saveTiming": "start"}])
+        state = self.fight(hero)
+        await self.run_with(state, lambda: PlayerService.condition_save(state, {"combatantId": "hero", "conditionId": "p", "roll": 15}))
+        self.assertTrue(state.combatStarted)
+        await self.late_entry_keeps_turn(state, "hero")
+
+    async def test_death_save(self):
+        hero = actor("hero", type="player", initiative=20, hp={"current": 0, "max": 20})
+        state = self.fight(hero)
+        await self.run_with(state, lambda: PlayerService.roll_death_save(state, {"combatantId": "hero", "rollValue": 10}))
+        self.assertTrue(state.combatStarted)
+        await self.late_entry_keeps_turn(state, "hero")
+
+    async def test_players_waiting_in_the_room_do_not_start_the_combat(self):
+        # Só jogadores: trocar de postura enquanto espera não começa o combate.
+        hero = actor("hero", type="player", initiative=5, stances=[STANCE],
+                     turnActions={"standard": True, "bonus": True, "reaction": True})
+        state = session(hero, actor("mage", type="player", initiative=3))
+        await self.run_with(state, lambda: PlayerService.change_stance(state, {"combatantId": "hero", "stanceId": "guard"}))
+        self.assertFalse(state.combatStarted)
+        ogre = actor("ogre", initiative=20)
+        state.combatants["ogre"] = ogre
+        add_to_turn_order(state, ogre)
+        self.assertEqual(active(state), "ogre", "o combate começa pela maior iniciativa")
+
+    async def test_someone_else_acting_off_turn_does_not_start_the_combat(self):
+        mage = actor("mage", type="player", initiative=5, stances=[STANCE],
+                     turnActions={"standard": True, "bonus": True, "reaction": True})
+        state = session(actor("goblin", initiative=20), mage)  # vez do goblin
+        await self.run_with(state, lambda: PlayerService.change_stance(state, {"combatantId": "mage", "stanceId": "guard"}))
+        self.assertFalse(state.combatStarted)

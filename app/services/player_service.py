@@ -25,6 +25,7 @@ from app.services.gm_service import GMService
 from app.services.turn_order import (
     actor_id,
     add_to_turn_order,
+    mark_started_by,
     sort_turn_order,
     turn_number,
 )
@@ -274,6 +275,7 @@ class PlayerService:
 
             combatant.armorClass = new_ac
             state.logs.append(log_msg)
+            mark_started_by(state, c_id)
 
             from app.managers.connection import manager
 
@@ -780,6 +782,7 @@ class PlayerService:
 
         combatant.turnActions.standard = False
         state.logs.append(log_msg)
+        mark_started_by(state, c_id)
 
         from app.managers.connection import manager
 
@@ -882,6 +885,7 @@ class PlayerService:
         )
         if data.roll is None and not save["auto_failed"]:
             raise ValueError("Informe o d20 da salvaguarda (1 a 20).")
+        mark_started_by(state, data.combatantId)
         result = "falha automática" if save["auto_failed"] else str(save["total"])
         if save["passed"]:
             combatant.conditions = [c for c in combatant.conditions if c.id != condition.id]
@@ -989,6 +993,7 @@ class PlayerService:
         if not valid_targets:
             return
 
+        mark_started_by(state, attacker.id if attacker else None)
         effect_suffix = f" ({data.effectDescription})" if data.effectDescription else ""
         log_msg = (
             f"⚠️ {attacker_name} exigiu salvaguarda de {data.attribute} (CD {data.saveDC}) "
