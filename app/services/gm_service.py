@@ -1,5 +1,5 @@
 from app.core.utils import static_method_log
-from app.models.domain import Combatant, CombatSession, DeathSaves
+from app.models.domain import Combatant, CombatSession, DeathSaves, TravelMailOwner
 from app.models.events import RemoveCombatantPayload
 from app.services.turn_order import (
     add_to_turn_order,
@@ -130,6 +130,17 @@ class GMService:
 
         # 1. Recupera nome para o log antes de deletar
         name = state.combatants[c_id].name
+        # Na Viagem Longa, quem sai leva a parte do pool (antes de sumir da sessão).
+        from app.services.travel_service import TravelService
+
+        TravelService.remove_member(state, c_id)
+        # Resultados pendentes (devolução do pool, semanas): o dono ainda
+        # precisa confirmá-los depois de sair da sessão.
+        if state.travelMail.get(c_id):
+            state.travelMailOwners[c_id] = TravelMailOwner(
+                clientId=state.combatantOwners.get(c_id),
+                sheetId=state.combatants[c_id].sheetId,
+            )
 
         # 2. Remove dos dados e da ordem (todas as entradas, se tiver dois turnos)
         del state.combatants[c_id]
@@ -141,14 +152,20 @@ class GMService:
     @staticmethod
     @static_method_log
     async def end_combat(state: CombatSession):
-        # 1. Identificar quem são os jogadores (para mantê-los)
+        # 1. Identificar quem são os jogadores (para mantê-los). Numa Viagem
+        # Longa, os NPCs com Posição de Viagem são companheiros e também ficam.
+        companions = set(state.travel.positions) if state.travel else set()
         player_ids = [
-            c_id for c_id, char in state.combatants.items() if char.type == "player"
+            c_id
+            for c_id, char in state.combatants.items()
+            if char.type == "player" or (char.type == "npc" and c_id in companions)
         ]
 
         # 2. Resetar Ações dos Jogadores (Restaurar economia de ação)
         for p_id in player_ids:
             player = state.combatants[p_id]
+            if player.type != "player":
+                continue
             player.turnActions.standard = True
             player.turnActions.bonus = True
             player.turnActions.reaction = True

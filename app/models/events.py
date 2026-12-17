@@ -1,6 +1,6 @@
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # Uma lista só de condições: a do modelo da sessão.
 from app.models.domain import AttributeName, ConditionName, SaveTiming
@@ -209,3 +209,104 @@ class UpdateBurdenPayload(BaseModel):
     hp: StatsPairPayload
     focus: StatsPairPayload
     speed: str | None = None
+
+
+class SetTravelPositionPayload(BaseModel):
+    """Jogador escolhe (ou deixa) sua Posição de Viagem."""
+
+    combatantId: str
+    position: Literal["navigator", "hunter", "scout", "quartermaster", "cook"] | None = None
+
+
+class AdvanceTravelWeekPayload(BaseModel):
+    """Mestre encerra a semana atual; o número esperado evita cliques repetidos."""
+
+    expectedWeek: int = Field(ge=1)
+    # Encerrar com posição obrigatória vazia pede a permissão explícita do Mestre.
+    allowEmpty: bool = False
+
+
+# Um dado de d20 e um dado de efeito (d4 ou d6): só valores possíveis.
+D20 = Annotated[int, Field(ge=1, le=20)]
+EffectDie = Annotated[int, Field(ge=1, le=6)]
+
+
+def _clean_label(value: str) -> str:
+    """Nome do teste numa linha só: sem quebras nem caracteres de controle."""
+    cleaned = " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
+    return cleaned or "Teste"
+
+
+class GmTravelCheckPayload(BaseModel):
+    """Mestre registra o teste de um NPC numa posição: o total e, se quiser, os dados do efeito."""
+
+    combatantId: str
+    label: str = Field(default="Teste", max_length=40)
+    total: int = Field(ge=-20, le=60)
+    tableDice: list[EffectDie] = Field(default_factory=list, max_length=2)
+    cookChoice: Literal["focus", "rations"] | None = None
+
+    _label = field_validator("label")(classmethod(lambda cls, v: _clean_label(v)))
+
+
+MAIL_ACK_LIMIT = 50
+
+
+class TravelCheckPayload(BaseModel):
+    """Resultado do teste da posição rolado no app."""
+
+    combatantId: str
+    label: str = Field(max_length=40)
+    total: int = Field(ge=-20, le=60)
+    rolls: list[D20] = Field(default_factory=list, max_length=2)
+    bonus: int = Field(default=0, ge=-20, le=40)
+    # Partes do bônus, para o histórico mostrar a conta (apps antigos não mandam).
+    attribute: AttributeName | None = None
+    attributeBonus: int | None = Field(default=None, ge=-10, le=20)
+    skillBonus: int | None = Field(default=None, ge=0, le=20)
+    # d20 tirado na mesa e digitado pelo jogador.
+    tableRoll: bool = False
+    disadvantage: bool = False
+    autoFail: bool = False
+    dexterity: int = Field(default=0, ge=-10, le=20)
+    cookChoice: Literal["focus", "rations"] | None = None
+    # Dados da mesa para o efeito da posição (ver TravelCheck.tableDice).
+    tableDice: list[EffectDie] = Field(default_factory=list, max_length=2)
+
+    _label = field_validator("label")(classmethod(lambda cls, v: _clean_label(v)))
+
+
+class TravelVerdictPayload(BaseModel):
+    """O Mestre diz se o teste da posição passou."""
+
+    combatantId: str
+    passed: bool
+
+
+class TravelPoolJoinPayload(BaseModel):
+    """Entrar no pool ou depositar mais; também atualiza o consumo do pet."""
+
+    combatantId: str
+    rations: int = Field(default=0, ge=0, le=999)
+    water: int = Field(default=0, ge=0, le=999)
+    petRations: int = Field(default=0, ge=0, le=99)
+    petWater: int = Field(default=0, ge=0, le=99)
+    # Água da semana do jogador (0 com Aquam); ausente: mantém a anterior.
+    waterNeed: int | None = Field(default=None, ge=0, le=99)
+    # Viagem em que o depósito foi feito: noutra viagem, ele volta para a mochila.
+    travelId: str | None = Field(default=None, max_length=64)
+    # Identifica o depósito para o app poder reenviar sem contar duas vezes.
+    requestId: str | None = Field(default=None, max_length=64)
+
+
+class TravelPoolLeavePayload(BaseModel):
+    """Sair do pool levando a parte que ainda não foi consumida."""
+
+    combatantId: str
+
+
+class TravelMailAckPayload(BaseModel):
+    """O app guardou estes resultados na ficha; o servidor pode apagá-los."""
+
+    combatantId: str
+    ids: list[str] = Field(max_length=MAIL_ACK_LIMIT)

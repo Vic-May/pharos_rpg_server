@@ -6,16 +6,27 @@ from app.models.domain import CombatSession
 from app.models.events import (
     ConditionSavePayload,
     GMUpdateCombatantPayload,
+    SetTravelPositionPayload,
+    TravelCheckPayload,
+    TravelMailAckPayload,
+    TravelPoolJoinPayload,
+    TravelPoolLeavePayload,
     UpdateBurdenPayload,
 )
 from app.services.gm_service import GMService
 from app.services.player_service import PlayerService
+from app.services.travel_service import TravelService
 from app.services.turn_order import actor_id as turn_actor_id
 
 # Validados antes da autorização, que usa só o combatantId do próprio evento.
 VALIDATED_PLAYER_EVENTS = {
     "UPDATE_BURDEN": UpdateBurdenPayload,
     "CONDITION_SAVE": ConditionSavePayload,
+    "SET_TRAVEL_POSITION": SetTravelPositionPayload,
+    "TRAVEL_CHECK": TravelCheckPayload,
+    "TRAVEL_POOL_JOIN": TravelPoolJoinPayload,
+    "TRAVEL_POOL_LEAVE": TravelPoolLeavePayload,
+    "TRAVEL_MAIL_ACK": TravelMailAckPayload,
 }
 
 GM_EVENTS = {
@@ -27,6 +38,12 @@ GM_EVENTS = {
     "END_COMBAT",
     "APPLY_CONDITION",
     "REMOVE_CONDITION",
+    "GM_START_TRAVEL",
+    "GM_ADVANCE_TRAVEL_WEEK",
+    "GM_END_TRAVEL",
+    "GM_TRAVEL_VERDICT",
+    "GM_SET_TRAVEL_POSITION",
+    "GM_TRAVEL_CHECK",
 }
 
 
@@ -125,6 +142,16 @@ class GameLogic:
                 )
             if identity.get("authenticated"):
                 self._authorize_sheet(state, active_id, identity)
+            return
+
+        if event_type == "TRAVEL_MAIL_ACK" and payload.get("combatantId") not in state.combatants:
+            # Removido da sessão com resultados da viagem pendentes: só o dono
+            # (mesmo cliente e, com conta, a mesma ficha) ainda pode confirmá-los.
+            owner = state.travelMailOwners.get(payload.get("combatantId"))
+            if owner is None or owner.clientId != client_id:
+                raise AuthorizationError("Você só pode confirmar os resultados do seu personagem.")
+            if identity.get("authenticated") and owner.sheetId != identity.get("character_id"):
+                raise AuthorizationError("A ficha vinculada não controla este personagem.")
             return
 
         if event_type in VALIDATED_PLAYER_EVENTS or event_type in ("UPDATE_FOCUS", "MANUAL_UPDATE"):
@@ -241,6 +268,8 @@ class GameLogic:
                 "END_TURN",
                 "END_COMBAT",
                 "GM_CONNECT",
+                "GM_START_TRAVEL",
+                "GM_END_TRAVEL",
             ]:
                 return
 
@@ -283,6 +312,28 @@ class GameLogic:
                     await PlayerService.change_stance(state, payload)
                 case "UPDATE_BURDEN":
                     await PlayerService.update_burden(state, payload)
+                case "GM_START_TRAVEL":
+                    await TravelService.start(state)
+                case "GM_ADVANCE_TRAVEL_WEEK":
+                    await TravelService.advance_week(state, payload)
+                case "GM_END_TRAVEL":
+                    await TravelService.end(state)
+                case "SET_TRAVEL_POSITION":
+                    await TravelService.set_position(state, payload)
+                case "TRAVEL_CHECK":
+                    await TravelService.report_check(state, payload)
+                case "GM_SET_TRAVEL_POSITION":
+                    await TravelService.gm_set_position(state, payload)
+                case "GM_TRAVEL_CHECK":
+                    await TravelService.gm_report_check(state, payload)
+                case "GM_TRAVEL_VERDICT":
+                    await TravelService.set_verdict(state, payload)
+                case "TRAVEL_POOL_JOIN":
+                    await TravelService.join_pool(state, payload)
+                case "TRAVEL_POOL_LEAVE":
+                    await TravelService.leave_pool(state, payload)
+                case "TRAVEL_MAIL_ACK":
+                    await TravelService.ack_mail(state, payload)
                 case "END_TURN":
                     await PlayerService.next_turn(state)
                 case "RESOLVE_ACTION":
@@ -312,6 +363,18 @@ class GameLogic:
                     "GM_ADVANCE_PHASE",
                     # Muda máximos, deslocamento e ações: todos recebem o estado.
                     "UPDATE_BURDEN",
+                    # A viagem vive no estado da sessão: todos recebem a mudança.
+                    "GM_START_TRAVEL",
+                    "GM_ADVANCE_TRAVEL_WEEK",
+                    "GM_END_TRAVEL",
+                    "SET_TRAVEL_POSITION",
+                    "TRAVEL_CHECK",
+                    "GM_TRAVEL_VERDICT",
+                    "GM_SET_TRAVEL_POSITION",
+                    "GM_TRAVEL_CHECK",
+                    "TRAVEL_POOL_JOIN",
+                    "TRAVEL_POOL_LEAVE",
+                    "TRAVEL_MAIL_ACK",
                 ]
                 # Iniciativa nova muda a ordem da fila: todos recebem o estado.
                 reordered = (
