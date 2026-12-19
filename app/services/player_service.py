@@ -81,6 +81,7 @@ class PlayerService:
             "speed",
             "exhaustionLevel",
             "encumbrance",
+            "initiativeBonus",
         ):
             setattr(existing, field, getattr(incoming, field))
         if not any(s.id == existing.activeStanceId for s in existing.stances):
@@ -131,6 +132,18 @@ class PlayerService:
 
         # Reordena por iniciativa (sem mudar de quem é o turno)
         sort_turn_order(state)
+
+    @staticmethod
+    @static_method_log
+    async def set_initiative(state: CombatSession, payload: dict):
+        """Iniciativa do próximo combate, só enquanto ela estiver pendente."""
+        combatant = state.combatants.get(payload["combatantId"])
+        if combatant is None or not combatant.initiativePending:
+            return
+        combatant.initiative = payload["initiative"]
+        combatant.initiativePending = False
+        sort_turn_order(state)
+        state.logs.append(f"🎲 {combatant.name} rolou a iniciativa: {combatant.initiative}.")
 
     @staticmethod
     @static_method_log

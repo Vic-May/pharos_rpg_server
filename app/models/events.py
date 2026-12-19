@@ -200,6 +200,13 @@ class GMUpdateCombatantPayload(BaseModel):
     value: int
 
 
+class SetInitiativePayload(BaseModel):
+    """Jogador rolou (ou digitou) a iniciativa do próximo combate."""
+
+    combatantId: str
+    initiative: int = Field(ge=-10, le=99)
+
+
 class UpdateBurdenPayload(BaseModel):
     """Exaustão e carga da ficha mudaram durante o combate."""
 

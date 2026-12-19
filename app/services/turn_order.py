@@ -6,6 +6,8 @@ menos 10. Em cada entrada ela recebe as ações de novo; a duração das
 condições conta só na primeira (uma vez por rodada).
 """
 
+import random
+
 from app.models.domain import Combatant, CombatSession
 
 SECOND_TURN = "::2"
@@ -96,3 +98,30 @@ def remove_from_turn_order(state: CombatSession, combatant_id: str) -> None:
         state.turn_index %= len(state.turn_order)
     else:
         state.turn_index = 0
+
+
+def initiative_bonus(combatant: Combatant) -> int:
+    """Bônus da ficha; sem ele (fichas antigas), o modificador de Destreza."""
+    if combatant.initiativeBonus is not None:
+        return combatant.initiativeBonus
+    dexterity = combatant.attributes.get("Destreza")
+    return dexterity.modifier if dexterity else 0
+
+
+def resolve_pending_initiative(state: CombatSession, rng: random.Random | None = None) -> None:
+    """
+    Inimigos entraram: quem ainda não rolou a iniciativa deste combate recebe
+    d20 + bônus do servidor, e o resultado vai para o histórico.
+    """
+    roll = (rng or random).randint
+    for combatant in state.combatants.values():
+        if not combatant.initiativePending:
+            continue
+        d20 = roll(1, 20)
+        bonus = initiative_bonus(combatant)
+        combatant.initiative = d20 + bonus
+        combatant.initiativePending = False
+        state.logs.append(
+            f"🎲 Iniciativa de {combatant.name} (rolada pelo servidor): "
+            f"D20 ({d20}) {'+' if bonus >= 0 else '-'} {abs(bonus)} = {combatant.initiative}"
+        )

@@ -6,6 +6,7 @@ from app.models.domain import CombatSession
 from app.models.events import (
     ConditionSavePayload,
     GMUpdateCombatantPayload,
+    SetInitiativePayload,
     SetTravelPositionPayload,
     TravelCheckPayload,
     TravelMailAckPayload,
@@ -27,6 +28,7 @@ VALIDATED_PLAYER_EVENTS = {
     "TRAVEL_POOL_JOIN": TravelPoolJoinPayload,
     "TRAVEL_POOL_LEAVE": TravelPoolLeavePayload,
     "TRAVEL_MAIL_ACK": TravelMailAckPayload,
+    "SET_INITIATIVE": SetInitiativePayload,
 }
 
 GM_EVENTS = {
@@ -312,6 +314,8 @@ class GameLogic:
                     await PlayerService.change_stance(state, payload)
                 case "UPDATE_BURDEN":
                     await PlayerService.update_burden(state, payload)
+                case "SET_INITIATIVE":
+                    await PlayerService.set_initiative(state, payload)
                 case "GM_START_TRAVEL":
                     await TravelService.start(state)
                 case "GM_ADVANCE_TRAVEL_WEEK":
@@ -375,6 +379,8 @@ class GameLogic:
                     "TRAVEL_POOL_JOIN",
                     "TRAVEL_POOL_LEAVE",
                     "TRAVEL_MAIL_ACK",
+                    # Iniciativa nova muda a ordem da fila.
+                    "SET_INITIATIVE",
                 ]
                 # Iniciativa nova muda a ordem da fila: todos recebem o estado.
                 reordered = (

@@ -194,6 +194,46 @@ class CampaignEncountersAndNpcsTests(unittest.TestCase):
             initiatives = [combat_state.combatants[cid].initiative for cid in combat_state.turn_order]
             self.assertEqual(initiatives, sorted(initiatives, reverse=True))
 
+    def test_launch_encounter_rolls_initiative_for_pending_players(self):
+        from unittest.mock import patch
+
+        from app.models.domain import Combatant, CombatSession
+
+        create_resp = self.client.post(
+            f"/campaigns/{self.campaign_id}/encounters",
+            headers={"Authorization": f"Bearer {self.gm_token}"},
+            json={"name": "Emboscada", "status": "ready",
+                  "monstersData": [{"name": "Lobo", "count": 1, "hp": 18, "ac": 12, "initiativeBonus": 0}]},
+        )
+        encounter_id = create_resp.json()["id"]
+        heroi = Combatant(
+            id="heroi", name="Herói", type="player", initiative=17, initiativePending=True, initiativeBonus=2,
+            hp={"current": 10, "max": 10}, focus={"current": 0, "max": 0}, armorClass=12,
+            turnActions={"standard": True, "bonus": True, "reaction": True},
+        )
+        combat_state = CombatSession(
+            session_id=self.campaign_id.lower(), turn_order=["heroi"], combatants={"heroi": heroi},
+        )
+
+        async def fake_get_state(sess_id):
+            return combat_state
+
+        async def fake_broadcast(sess_id, st):
+            nonlocal combat_state
+            combat_state = st
+
+        with patch("app.routers.campaigns.manager") as mock_mgr, \
+                patch("app.services.turn_order.random.randint", return_value=9):
+            mock_mgr.get_state.side_effect = fake_get_state
+            mock_mgr.broadcast_state.side_effect = fake_broadcast
+            launch_resp = self.client.post(
+                f"/campaigns/{self.campaign_id}/encounters/{encounter_id}/launch",
+                headers={"Authorization": f"Bearer {self.gm_token}"},
+            )
+        self.assertEqual(launch_resp.status_code, 200)
+        self.assertEqual(combat_state.combatants["heroi"].initiative, 11, "d20 (9) + 2")
+        self.assertFalse(combat_state.combatants["heroi"].initiativePending)
+
     def test_launch_bestiary_snapshot_preserves_combat_fields_and_zero_initiative(self):
         from unittest.mock import AsyncMock, patch
 

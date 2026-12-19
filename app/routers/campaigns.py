@@ -11,7 +11,11 @@ from app.core.config import settings
 from app.managers.connection import manager
 from app.models.domain import MAX_ATTACKS_PER_ACTION, Combatant, CombatSession
 from app.services.campaign_store import CampaignStore
-from app.services.turn_order import add_to_turn_order, sort_turn_order
+from app.services.turn_order import (
+    add_to_turn_order,
+    resolve_pending_initiative,
+    sort_turn_order,
+)
 
 router = APIRouter()
 bearer = HTTPBearer(auto_error=False)
@@ -485,6 +489,9 @@ async def launch_encounter(
 
     added_count = 0
     monsters_data = encounter.get("monstersData", [])
+    if monsters_data:
+        # Inimigos entrando: quem não rolou a iniciativa recebe a do servidor.
+        resolve_pending_initiative(state)
     for m in monsters_data:
         name = m.get("name", "Monstro")
         count = max(1, int(m.get("count", 1)))

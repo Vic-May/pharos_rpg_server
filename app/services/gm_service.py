@@ -4,6 +4,7 @@ from app.models.events import RemoveCombatantPayload
 from app.services.turn_order import (
     add_to_turn_order,
     remove_from_turn_order,
+    resolve_pending_initiative,
     sort_turn_order,
 )
 
@@ -44,6 +45,9 @@ class GMService:
     @static_method_log
     async def add_npc(state: CombatSession, payload: dict):
         new_npc = Combatant(**payload)
+        if new_npc.type == "npc":
+            # Inimigos entraram: quem não rolou a iniciativa recebe a do servidor.
+            resolve_pending_initiative(state)
         state.combatants[new_npc.id] = new_npc
         add_to_turn_order(state, new_npc)
         state.logs.append(f"(GM) Adicionou: {new_npc.name}")
@@ -71,6 +75,7 @@ class GMService:
         if combatant and field == "initiative":
             # Nova iniciativa: reordena a fila; o engine envia o estado a todos.
             combatant.initiative = int(value)
+            combatant.initiativePending = False
             GMService.sort_turn_order(state)
             state.logs.append(
                 f"Mestre mudou a iniciativa de {combatant.name} para {combatant.initiative}."
@@ -169,6 +174,8 @@ class GMService:
             player.turnActions.standard = True
             player.turnActions.bonus = True
             player.turnActions.reaction = True
+            # O próximo combate pede uma iniciativa nova ao jogador.
+            player.initiativePending = True
             # Opcional: Remover posturas de combate?
             # player.activeStanceId = None
 

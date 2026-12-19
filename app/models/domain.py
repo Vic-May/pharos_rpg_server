@@ -185,6 +185,11 @@ class Combatant(BaseModel):
     specialization: dict[str, Any] | None = None
 
     initiative: int
+    # Combate encerrado: a iniciativa do próximo ainda não foi rolada.
+    initiativePending: bool = False
+    # d20 + este bônus quando o servidor rola por quem não respondeu. Fichas
+    # antigas não mandam: vale o modificador de Destreza.
+    initiativeBonus: int | None = Field(default=None, ge=-20, le=40)
     hp: StatsPair
     focus: StatsPair
     type: Literal["player", "npc", "pet"]
